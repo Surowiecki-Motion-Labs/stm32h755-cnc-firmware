@@ -318,6 +318,24 @@ static void hold_stops_pulses_and_resume_continues(void)
     CHECK_EQ(sg_resume(), 0);
 }
 
+static void frequency_rounds_to_nearest_period_and_has_minimum(void)
+{
+    m_segment_t seg = make_segment(6400, 0, 0, 1500);
+
+    setup();
+    CHECK_EQ(sg_start(&seg), 1);
+
+    /* round(1e6 / 1500) = 667 ticks => ARR = 666 (truncation gave ARR = 665) */
+    CHECK_EQ(mock_hal.tim_arr[0], 666);
+
+    sg_stop();
+
+    /* absurdly high feed must not collapse the period below 2 ticks (500 kHz max) */
+    m_segment_t fast = make_segment(6400, 0, 0, 1500000);
+    CHECK_EQ(sg_start(&fast), 1);
+    CHECK_EQ(mock_hal.tim_arr[0], 1);
+}
+
 static void stop_aborts_motion_and_disables_drivers(void)
 {
     m_segment_t seg = make_segment(6400, 0, 0, 1000);
@@ -356,6 +374,7 @@ int main(void)
     RUN_TEST(pulse_timer_controls_step_width);
     RUN_TEST(feed_override_rescales_active_timer);
     RUN_TEST(override_applied_at_start_and_default_feed_used);
+    RUN_TEST(frequency_rounds_to_nearest_period_and_has_minimum);
     RUN_TEST(hold_stops_pulses_and_resume_continues);
     RUN_TEST(stop_aborts_motion_and_disables_drivers);
 
