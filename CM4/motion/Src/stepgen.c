@@ -88,6 +88,7 @@ static stepgen_state_t sg;
 static volatile uint8_t sg_pending_step_low_mask = 0U;
 static uint8_t sg_enable_active = 0U;
 static uint32_t sg_enable_last_active_ms = 0U;
+static uint8_t sg_dir_levels[AXIS_COUNT]; /* last DIR pin level per axis (0 = reset, 1 = set) */
 
 static void stepgen_hw_set_step_low_all(void);
 static void stepgen_hw_timer_start(void);
@@ -163,7 +164,7 @@ static void stepgen_enable_set(uint8_t enable)
  * enable settle time, then wait for the DIR setup time and start TIM1.
  * Advanced from sg_run_idle() on every control cycle (m_exec_run()).
  */
-static void stepgen_begin_start_sequence(void)
+static void stepgen_begin_start_sequence(uint8_t dir_changed)
 {
     uint32_t now = HAL_GetTick();
 
@@ -171,13 +172,23 @@ static void stepgen_begin_start_sequence(void)
     {
         stepgen_enable_set(1U);
         sg.stage = SG_STAGE_ENABLE_SETTLE;
-    }
-    else
-    {
-        sg_enable_last_active_ms = now;
-        sg.stage = SG_STAGE_DIR_SETUP;
+        sg.stage_started_ms = now;
+        return;
     }
 
+    sg_enable_last_active_ms = now;
+
+    if (!dir_changed)
+    {
+        /* Issue #30: DIR pins unchanged -> start the next segment immediately
+           (no 2 ms DIR setup gap between queued segments). */
+        sg.stage = SG_STAGE_RUNNING;
+        sg.stage_started_ms = now;
+        stepgen_hw_timer_start();
+        return;
+    }
+
+    sg.stage = SG_STAGE_DIR_SETUP;
     sg.stage_started_ms = now;
 }
 
@@ -223,22 +234,28 @@ static void stepgen_finish_segment(void)
     stepgen_state_clear();
 }
 
-static void stepgen_hw_set_dir(axis_id_t axis, uint8_t dir)
+static uint8_t stepgen_hw_set_dir(axis_id_t axis, uint8_t dir)
 {
     uint8_t hw_dir;
+    uint8_t changed;
 
     if (!axis_check(axis))
     {
-        return;
+        return 0U;
     }
 
     hw_dir = dir ? stepgen_axis_positive_dir[axis] : (uint8_t)!stepgen_axis_positive_dir[axis];
+
+    changed = (sg_dir_levels[axis] != hw_dir) ? 1U : 0U;
+    sg_dir_levels[axis] = hw_dir;
 
     HAL_GPIO_WritePin(
         stepgen_axis_hw[axis].dir_port,
         stepgen_axis_hw[axis].dir_pin,
         hw_dir ? STEPGEN_DIR_POSITIVE_STATE : STEPGEN_DIR_NEGATIVE_STATE
     );
+
+    return changed;
 }
 
 static void stepgen_hw_set_step_low_all(void)
@@ -429,6 +446,11 @@ void sg_init(void)
 
     stepgen_hw_init_outputs();
 
+    for (int i = 0; i < AXIS_COUNT; i++)
+    {
+        sg_dir_levels[i] = 0U; /* DIR pins were just reset by stepgen_hw_init_outputs() */
+    }
+
     stepgen_hw_timer_stop();
     stepgen_hw_pulse_timer_stop();
 
@@ -441,6 +463,7 @@ void sg_init(void)
 uint8_t sg_start(const m_segment_t *segment)
 {
     uint8_t any_motion = 0U;
+    uint8_t dir_changed = 0U;
 
     if (segment == 0 || sg.busy || safety_get_estop() || safety_get_alarm())
     {
@@ -473,7 +496,10 @@ uint8_t sg_start(const m_segment_t *segment)
         }
 
         axis_set_target((axis_id_t)i, target);
-        stepgen_hw_set_dir((axis_id_t)i, sg.direction[i]);
+        if (stepgen_hw_set_dir((axis_id_t)i, sg.direction[i]) != 0U)
+        {
+            dir_changed = 1U;
+        }
 
         if (sg.remaining_steps[i] > 0)
         {
@@ -503,7 +529,7 @@ uint8_t sg_start(const m_segment_t *segment)
     stepgen_hw_set_frequency(sg.feed_hz);
     stepgen_hw_pulse_timer_stop();
     stepgen_hw_set_step_low_all();
-    stepgen_begin_start_sequence();
+    stepgen_begin_start_sequence(dir_changed);
 
     return 1U;
 }
@@ -549,7 +575,7 @@ uint8_t sg_resume(void)
     stepgen_hw_set_frequency(sg.feed_hz);
     stepgen_hw_pulse_timer_stop();
     stepgen_hw_set_step_low_all();
-    stepgen_begin_start_sequence();
+    stepgen_begin_start_sequence(0U); /* enable was disabled by hold -> settle path */
 
     return 1U;
 }
