@@ -70,6 +70,7 @@ STOP;
 CLEAR;
 STATUS;
 RTSTATUS;
+VER;
 FOVR:100;
 SOVR:100;
 ```
@@ -78,7 +79,9 @@ SOVR:100;
 `ADD` stores a line in the program buffer.
 `RUN` starts buffered program execution.
 `STATUS` returns program buffer state.
-`RTSTATUS` returns real-time machine state.
+`RTSTATUS` returns real-time machine state including the firmware version (`VER=1.1.0`).
+`VER;` returns `VER:<version>`.
+See [CHANGELOG.md](CHANGELOG.md) for the release history.
 
 ## Motion Generation
 
@@ -92,6 +95,30 @@ The project is intended to be opened and built with STM32CubeIDE.
 
 Use `cnc_controler_h755.ioc` to inspect CubeMX configuration.
 Both Cortex-M7 and Cortex-M4 targets must be built and flashed.
+
+- `CM7/` and `CM4/` are separate STM32CubeIDE projects (multi-core root project `cnc_controler_h755`).
+- All include paths in `.cproject` are relative to the repository layout (`../..` = repository root),
+  so both projects can be imported into a fresh workspace without absolute/workspace-specific paths.
+
+### Command-line ARM build (CM7 + CM4)
+
+```bash
+# requires arm-none-eabi-gcc in PATH (or set ARM_GCC=/path/to/arm-none-eabi-gcc)
+bash scripts/build_arm.sh all
+# artifacts: build/arm/{cm7,cm4}/firmware.elf|.hex|.bin
+```
+
+### Host unit tests
+
+```bash
+cmake -S tests -B build/host -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/host --parallel
+ctest --test-dir build/host --output-on-failure
+```
+
+The host suite compiles the real firmware sources (CM7 logic + CM4 modules with a fake HAL)
+and is documentation of the expected behaviour; see `tests/README.md`.
+GitHub Actions (`.github/workflows/ci.yml`) runs both host tests and the ARM builds for every push/PR.
 
 ## Related Repository
 

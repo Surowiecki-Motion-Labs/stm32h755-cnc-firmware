@@ -17,6 +17,7 @@ void homing_start_axis(axis_id_t axis)
     }
 
     global_homing.busy = 1;
+    global_homing.completion_pending = 0;
     global_homing.req[axis] = 1;
 
     axis_set_is_homed(axis, 0);
@@ -30,6 +31,7 @@ void homing_start_all(void)
     }
 
     global_homing.busy = 1;
+    global_homing.completion_pending = 0;
 
     for (int i = 0; i < AXIS_COUNT; i++)
     {
@@ -88,9 +90,24 @@ void homing_run(void)
         }
     }
 
-    if (!any_req)
+    if (any_req)
+    {
+        return;
+    }
+
+    /*
+     * Keep busy high for one control cycle so the RT status published to CM7
+     * reports busy=1 before the completion edge (1 -> 0). CM7 waits for that
+     * edge after IPC_CMD_HOME (e.g. G28 in a buffered program).
+     */
+    if (global_homing.completion_pending)
     {
         global_homing.busy = 0;
+        global_homing.completion_pending = 0;
+    }
+    else
+    {
+        global_homing.completion_pending = 1;
     }
 }
 

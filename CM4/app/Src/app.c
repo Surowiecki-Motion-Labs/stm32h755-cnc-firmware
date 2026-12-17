@@ -5,73 +5,80 @@
 #include "ipc_cm4.h"
 #include "stepgen.h"
 #include "spindle.h"
-#include "../Inc/app.h"
-#include "../../rt_status/Inc/rt_status.h"
+#include "app.h"
+#include "rt_status.h"
 #include "config.h"
 
 static void app_handle_ipc_command(void)
 {
     ipc_command_t com;
+    uint32_t cmd_id = 0;
+    uint8_t accepted = 1U;
 
-    if (ipc_cm4_pop_command(&com))
+    if (!ipc_cm4_pop_command(&com, &cmd_id))
     {
-        switch (com.type)
-        {
-            case IPC_CMD_START_SEGMENT:
-                m_exec_start(&com.segment);
-                break;
-
-            case IPC_CMD_STOP:
-                m_exec_stop();
-                spindle_stop();
-                break;
-
-            case IPC_CMD_HOLD:
-                m_exec_hold();
-                break;
-
-            case IPC_CMD_RESUME:
-                m_exec_resume();
-                break;
-
-            case IPC_CMD_HOME:
-                if (com.home.home_x ||
-                    com.home.home_y ||
-                    com.home.home_z)
-                {
-                    homing_start_selected(
-                        com.home.home_x,
-                        com.home.home_y,
-                        com.home.home_z
-                    );
-                }
-                else
-                {
-                    homing_start_all();
-                }
-                break;
-
-            case IPC_CMD_SPINDLE_SET:
-                spindle_start(com.spindle.rpm, com.spindle.direction_cw);
-                break;
-
-            case IPC_CMD_SPINDLE_STOP:
-                spindle_stop();
-                break;
-
-            case IPC_CMD_SET_FEED_OVERRIDE:
-                sg_set_f_override(com.feed_override.percent);
-                break;
-
-            case IPC_CMD_SET_SPINDLE_OVERRIDE:
-                spindle_set_override_percent(com.spindle_override.percent);
-                break;
-
-            case IPC_CMD_NONE:
-            default:
-                break;
-        }
+        return;
     }
+
+    switch (com.type)
+    {
+        case IPC_CMD_START_SEGMENT:
+            accepted = m_exec_start(&com.segment);
+            break;
+
+        case IPC_CMD_STOP:
+            m_exec_stop();
+            spindle_stop();
+            break;
+
+        case IPC_CMD_HOLD:
+            m_exec_hold();
+            break;
+
+        case IPC_CMD_RESUME:
+            m_exec_resume();
+            break;
+
+        case IPC_CMD_HOME:
+            if (com.home.home_x ||
+                com.home.home_y ||
+                com.home.home_z)
+            {
+                homing_start_selected(
+                    com.home.home_x,
+                    com.home.home_y,
+                    com.home.home_z
+                );
+            }
+            else
+            {
+                homing_start_all();
+            }
+            accepted = homing_is_busy();
+            break;
+
+        case IPC_CMD_SPINDLE_SET:
+            spindle_start(com.spindle.rpm, com.spindle.direction_cw);
+            break;
+
+        case IPC_CMD_SPINDLE_STOP:
+            spindle_stop();
+            break;
+
+        case IPC_CMD_SET_FEED_OVERRIDE:
+            sg_set_f_override(com.feed_override.percent);
+            break;
+
+        case IPC_CMD_SET_SPINDLE_OVERRIDE:
+            spindle_set_override_percent(com.spindle_override.percent);
+            break;
+
+        case IPC_CMD_NONE:
+        default:
+            break;
+    }
+
+    ipc_cm4_ack_command(cmd_id, accepted);
 }
 
 void app_init(void)

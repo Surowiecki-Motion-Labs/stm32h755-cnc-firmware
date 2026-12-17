@@ -10,8 +10,8 @@
 #include "axis_t.h"
 
 #include <string.h>
-#include "../../../CM4/rt_status/Inc/rt_status.h"
-#include "../Inc/app.h"
+#include "rt_status.h"
+#include "app.h"
 
 static app_t global_app;
 
@@ -33,6 +33,13 @@ static app_proc_res_t app_make_err(app_res_t res, app_err_t err)
     return out;
 }
 
+static void app_clear_wait(void)
+{
+    global_app.wait_phase = APP_WAIT_NONE;
+    global_app.wait_cmd_id = 0U;
+    global_app.wait_needs_busy = 0U;
+}
+
 static app_proc_res_t app_process_line_with_state(const char *line, m_state_t *state)
 {
     if (line == 0 || state == 0)
@@ -40,14 +47,17 @@ static app_proc_res_t app_process_line_with_state(const char *line, m_state_t *s
         return app_make_err(APP_RES_BUILD_ERR, APP_ERR_NULL);
     }
 
-    const rt_status_t *st = ipc_cm7_get_status();
-
-    if (st != 0 && state == &global_app.cm7_state)
+    if (state == &global_app.cm7_state)
     {
-        m_state_set_pos(state,
-                        st->position_um[AXIS_X],
-                        st->position_um[AXIS_Y],
-                        st->position_um[AXIS_Z]);
+        rt_status_t snapshot;
+
+        if (ipc_cm7_read_status(&snapshot))
+        {
+            m_state_set_pos(state,
+                            snapshot.position_um[AXIS_X],
+                            snapshot.position_um[AXIS_Y],
+                            snapshot.position_um[AXIS_Z]);
+        }
     }
 
     memset(&global_app.parsed_cmd, 0, sizeof(global_app.parsed_cmd));
@@ -93,14 +103,13 @@ static app_proc_res_t app_process_line_with_state(const char *line, m_state_t *s
             return app_make_err(APP_RES_IPC_ERR, APP_ERR_IPC);
         }
 
-        if (global_app.ipc_cmd.type == IPC_CMD_START_SEGMENT || global_app.ipc_cmd.type == IPC_CMD_HOME)
-        {
-            out.wait = 1;
-        }
-        else
-        {
-            out.wait = 0;
-        }
+        global_app.last_cmd_id = ipc_cm7_get_last_cmd_id();
+        global_app.last_cmd_needs_busy =
+            (global_app.ipc_cmd.type == IPC_CMD_START_SEGMENT ||
+             global_app.ipc_cmd.type == IPC_CMD_HOME) ? 1U : 0U;
+
+        /* every IPC command waits for CM4 acknowledgement before advancing */
+        out.wait = 1;
     }
 
     return out;
@@ -113,13 +122,13 @@ static app_proc_res_t app_validate_add_line(const char *line)
 
 void app_init(void)
 {
-	global_app = app_t_default();
+    global_app = app_t_default();
 
-	m_state_init(&global_app.cm7_state);
-	m_state_init(&global_app.add_state);
-	ipc_cm7_init();
-	pm_init();
-	logger_init();
+    m_state_init(&global_app.cm7_state);
+    m_state_init(&global_app.add_state);
+    ipc_cm7_init();
+    pm_init();
+    logger_init();
 }
 
 app_proc_res_t app_process_line(const char *line)
@@ -149,8 +158,7 @@ app_proc_res_t app_clear_program(void)
         m_state_init(&global_app.cm7_state);
         m_state_init(&global_app.add_state);
 
-        global_app.waiting = 0;
-        global_app.motion_started = 0;
+        app_clear_wait();
         global_app.program_end_pending = 0;
     }
 
@@ -170,22 +178,22 @@ app_proc_res_t app_run_program(void)
         m_state_init(&global_app.cm7_state);
         m_state_init(&global_app.add_state);
 
-        const rt_status_t *st = ipc_cm7_get_status();
-        if (st != 0)
-        {
-        	m_state_set_pos(&global_app.cm7_state,
-        	                st->position_um[AXIS_X],
-        	                st->position_um[AXIS_Y],
-        	                st->position_um[AXIS_Z]);
+        rt_status_t snapshot;
 
-        	m_state_set_pos(&global_app.add_state,
-        	                st->position_um[AXIS_X],
-        	                st->position_um[AXIS_Y],
-        	                st->position_um[AXIS_Z]);
+        if (ipc_cm7_read_status(&snapshot))
+        {
+            m_state_set_pos(&global_app.cm7_state,
+                            snapshot.position_um[AXIS_X],
+                            snapshot.position_um[AXIS_Y],
+                            snapshot.position_um[AXIS_Z]);
+
+            m_state_set_pos(&global_app.add_state,
+                            snapshot.position_um[AXIS_X],
+                            snapshot.position_um[AXIS_Y],
+                            snapshot.position_um[AXIS_Z]);
         }
 
-        global_app.waiting = 0;
-        global_app.motion_started = 0;
+        app_clear_wait();
         global_app.program_end_pending = 0;
     }
 
@@ -196,6 +204,7 @@ app_proc_res_t app_run_program(void)
 
     return res;
 }
+
 app_proc_res_t app_pause_program(void)
 {
     app_proc_res_t pm_res = pm_pause();
@@ -212,9 +221,8 @@ app_proc_res_t app_pause_program(void)
         return app_make_err(APP_RES_IPC_ERR, APP_ERR_IPC);
     }
 
-    logger_printf("[CM7][app_pause_program] waiting=%u motion_started=%u end_pending=%u\r\n",
-                  (unsigned)global_app.waiting,
-                  (unsigned)global_app.motion_started,
+    logger_printf("[CM7][app_pause_program] wait_phase=%u end_pending=%u\r\n",
+                  (unsigned)global_app.wait_phase,
                   (unsigned)global_app.program_end_pending);
 
     return pm_res;
@@ -228,8 +236,6 @@ app_proc_res_t app_resume_program(void)
         return pm_res;
     }
 
-    global_app.motion_started = 0;
-
     ipc_command_t resume_cmd = ipc_command_t_default();
     resume_cmd.type = IPC_CMD_RESUME;
 
@@ -238,13 +244,13 @@ app_proc_res_t app_resume_program(void)
         return app_make_err(APP_RES_IPC_ERR, APP_ERR_IPC);
     }
 
-    logger_printf("[CM7][app_resume_program] waiting=%u motion_started=%u end_pending=%u\r\n",
-                  (unsigned)global_app.waiting,
-                  (unsigned)global_app.motion_started,
+    logger_printf("[CM7][app_resume_program] wait_phase=%u end_pending=%u\r\n",
+                  (unsigned)global_app.wait_phase,
                   (unsigned)global_app.program_end_pending);
 
     return pm_res;
 }
+
 app_proc_res_t app_stop_program(void)
 {
     ipc_command_t stop_cmd = ipc_command_t_default();
@@ -255,8 +261,7 @@ app_proc_res_t app_stop_program(void)
         return app_make_err(APP_RES_IPC_ERR, APP_ERR_IPC);
     }
 
-    global_app.waiting = 0;
-    global_app.motion_started = 0;
+    app_clear_wait();
     global_app.program_end_pending = 0;
 
     app_proc_res_t pm_res = pm_stop();
@@ -273,6 +278,7 @@ app_proc_res_t app_stop_program(void)
 
     return pm_res;
 }
+
 app_proc_res_t app_set_feed_override(uint16_t percent)
 {
     if (percent < FEED_OVERRIDE_MIN) { percent = FEED_OVERRIDE_MIN; }
@@ -307,8 +313,6 @@ app_proc_res_t app_set_spindle_override(uint16_t percent)
     return app_ok();
 }
 
-
-
 app_pm_state_t app_get_program_state(void)
 {
     return pm_get_state();
@@ -333,37 +337,68 @@ void app_run(void)
 {
     const char *line;
     app_proc_res_t res;
-    const rt_status_t *st;
+    rt_status_t snapshot;
+    const rt_status_t *st = &snapshot;
 
     if (pm_get_state() != APP_PM_RUNNING)
     {
         return;
     }
 
-    st = ipc_cm7_get_status();
-    if (st == 0)
+    if (!ipc_cm7_read_status(&snapshot))
     {
         return;
     }
 
-    if (global_app.waiting)
+    if (global_app.wait_phase != APP_WAIT_NONE)
     {
-        if (!global_app.motion_started)
+        if (global_app.wait_phase == APP_WAIT_ACK)
         {
-            if (st->busy)
+            uint8_t ack_result = IPC_ACK_REJECTED;
+
+            if (!ipc_cm7_poll_ack(global_app.wait_cmd_id, &ack_result))
             {
-                global_app.motion_started = 1;
+                return;
             }
+
+            if (ack_result != IPC_ACK_OK)
+            {
+                app_clear_wait();
+                global_app.program_end_pending = 0;
+                pm_set_error();
+                return;
+            }
+
+            if (!global_app.wait_needs_busy)
+            {
+                app_clear_wait();
+                pm_advance();
+                return;
+            }
+
+            /* busy may already be visible in the same status snapshot */
+            global_app.wait_phase = st->busy ? APP_WAIT_BUSY_OFF : APP_WAIT_BUSY_ON;
             return;
         }
 
+        if (global_app.wait_phase == APP_WAIT_BUSY_ON)
+        {
+            if (!st->busy)
+            {
+                return;
+            }
+
+            global_app.wait_phase = APP_WAIT_BUSY_OFF;
+            return;
+        }
+
+        /* APP_WAIT_BUSY_OFF */
         if (st->busy)
         {
             return;
         }
 
-        global_app.waiting = 0;
-        global_app.motion_started = 0;
+        app_clear_wait();
         pm_advance();
         return;
     }
@@ -392,17 +427,17 @@ void app_run(void)
 
     if (res.res != APP_RES_OK)
     {
-        pm_set_error();
-        global_app.waiting = 0;
-        global_app.motion_started = 0;
+        app_clear_wait();
         global_app.program_end_pending = 0;
+        pm_set_error();
         return;
     }
 
     if (res.wait)
     {
-        global_app.waiting = 1;
-        global_app.motion_started = 0;
+        global_app.wait_cmd_id = global_app.last_cmd_id;
+        global_app.wait_needs_busy = global_app.last_cmd_needs_busy;
+        global_app.wait_phase = APP_WAIT_ACK;
     }
     else
     {

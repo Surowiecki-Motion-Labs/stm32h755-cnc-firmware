@@ -1,4 +1,4 @@
-#include "../../rt_status/Inc/rt_status.h"
+#include "rt_status.h"
 
 #include "axis.h"
 #include "stepgen.h"

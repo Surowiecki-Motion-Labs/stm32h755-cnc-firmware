@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop, 'feature/**', 'fix/**', 'release/**', 'hotfix/**']
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  host-tests:
+    name: Host unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S tests -B build/host -DCMAKE_BUILD_TYPE=Debug
+
+      - name: Build
+        run: cmake --build build/host --parallel
+
+      - name: Run tests
+        run: ctest --test-dir build/host --output-on-failure
+
+  arm-build:
+    name: ARM build (CM7 + CM4)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ARM toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-none-eabi binutils-arm-none-eabi
+
+      - name: Build firmware
+        run: bash scripts/build_arm.sh all
+
+  ci-status:
+    name: CI
+    runs-on: ubuntu-latest
+    needs: [host-tests, arm-build]
+    steps:
+      - name: All checks passed
+        run: echo "Host tests and ARM builds passed."

@@ -24,7 +24,7 @@
 /* USER CODE BEGIN Includes */
 #include "stm32h7xx.h"
 
-#include "../../app/Inc/app.h"
+#include "app.h"
 #include "config_cm4.h"
 /* USER CODE END Includes */
 
@@ -167,7 +167,7 @@ static void MX_TIM1_Init(void)
 
   /* USER CODE END TIM1_Init 1 */
   htim1.Instance = TIM1;
-  htim1.Init.Prescaler = 239;
+  htim1.Init.Prescaler = STEPGEN_TIMER_PRESCALER;
   htim1.Init.CounterMode = TIM_COUNTERMODE_UP;
   htim1.Init.Period = 999;
   htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
@@ -215,7 +215,7 @@ static void MX_TIM2_Init(void)
 
   /* USER CODE END TIM2_Init 1 */
   htim2.Instance = TIM2;
-  htim2.Init.Prescaler = 239;
+  htim2.Init.Prescaler = STEPGEN_TIMER_PRESCALER;
   htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
   htim2.Init.Period = 999;
   htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;

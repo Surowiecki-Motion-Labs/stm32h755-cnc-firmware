@@ -38,6 +38,12 @@ app_proc_res_t pm_add_line(const char *line, app_proc_res_t (*validator)(const c
         return pm_err(APP_RES_BUILD_ERR, APP_ERR_NULL);
     }
 
+    /* a failed program must be reset (STOP/CLEAR) before adding new lines */
+    if (global_pm.state == APP_PM_ERROR)
+    {
+        return pm_err(APP_RES_STATE_ERR, APP_ERR_STATE);
+    }
+
     if (global_pm.count >= PM_MAX_LINES)
     {
         return pm_err(APP_RES_FULL_ERR, APP_ERR_FULL);
@@ -113,11 +119,8 @@ app_proc_res_t pm_resume(void)
 
 app_proc_res_t pm_stop(void)
 {
-    if (global_pm.state != APP_PM_RUNNING && global_pm.state != APP_PM_PAUSED)
-    {
-        return pm_err(APP_RES_STATE_ERR, APP_ERR_STATE);
-    }
-
+    /* STOP is always allowed (IDLE included): it aborts the current
+       execution status and resets the buffer/state back to IDLE. */
     pm_reset_all();
     return pm_ok();
 }
