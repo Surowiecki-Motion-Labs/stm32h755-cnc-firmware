@@ -65,6 +65,7 @@ typedef struct
     uint8_t busy;
     uint8_t held;
     uint8_t stage;
+    uint8_t finish_pending;
     uint32_t stage_started_ms;
 
     uint32_t feed_hz;
@@ -344,6 +345,13 @@ static void stepgen_hw_finish_pulse(void)
     }
 
     stepgen_hw_pulse_timer_stop();
+
+    if (sg.finish_pending)
+    {
+        /* last pulse of the segment ended: stop TIM1 and publish completion */
+        sg.finish_pending = 0U;
+        stepgen_finish_segment();
+    }
 }
 
 static void stepgen_state_clear(void)
@@ -351,6 +359,7 @@ static void stepgen_state_clear(void)
     sg.busy = 0U;
     sg.held = 0U;
     sg.stage = SG_STAGE_IDLE;
+    sg.finish_pending = 0U;
     sg.stage_started_ms = 0U;
     sg.feed_hz = 0U;
     sg.base_feed_hz = 0U;
@@ -565,6 +574,12 @@ void sg_time_tick(void)
         stepgen_hw_finish_pulse();
     }
 
+    if (!sg.busy || sg.finish_pending)
+    {
+        /* segment finished in finish_pulse(), or still waiting for TIM2 to end the last pulse */
+        return;
+    }
+
     if (sg.major_steps_done >= sg.major_steps_total)
     {
         for (int i = 0; i < AXIS_COUNT; i++)
@@ -653,7 +668,10 @@ void sg_time_tick(void)
             sg.remaining_steps[i] = 0;
         }
 
-        stepgen_finish_segment();
+        /* Issue #26: keep TIM1/TIM2 running so TIM2 ends the last STEP pulse with
+           the full STEP_PULSE_WIDTH_US width; the TIM2 callback (or the next TIM1
+           tick at very high feed rates) then calls stepgen_finish_segment(). */
+        sg.finish_pending = 1U;
     }
 }
 
