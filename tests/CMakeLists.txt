@@ -93,3 +93,25 @@ add_host_test(test_homing
     ${REPO_ROOT}/CM4/homing/Src/homing.c
     ${REPO_ROOT}/CM4/axis/Src/axis.c
     ${REPO_ROOT}/CM4/safety/Src/safety.c)
+
+# --- IPC mailbox + CM7 application flow (host mailbox storage) --------------
+add_host_test(test_ipc
+    host/test_ipc.c
+    host/mock_hal.c
+    ${REPO_ROOT}/CM7/ipc/Src/ipc_cm7.c
+    ${REPO_ROOT}/CM4/ipc/Src/ipc_cm4.c
+    ${REPO_ROOT}/CM7/logger/Src/logger.c)
+target_compile_definitions(test_ipc PRIVATE IPC_MAILBOX_HOST_TEST)
+
+add_host_test(test_app_cm7
+    host/test_app_cm7.c
+    host/mock_hal.c
+    ${REPO_ROOT}/CM7/app/Src/app.c
+    ${REPO_ROOT}/CM7/motion_cmd/Src/motion_cmd_builder.c
+    ${REPO_ROOT}/CM7/gcode/Src/gcode_parser.c
+    ${REPO_ROOT}/CM7/machine_state/Src/machine_state.c
+    ${REPO_ROOT}/CM7/program_manager/Src/program_manager.c
+    ${REPO_ROOT}/CM7/ipc/Src/ipc_cm7.c
+    ${REPO_ROOT}/CM4/ipc/Src/ipc_cm4.c
+    ${REPO_ROOT}/CM7/logger/Src/logger.c)
+target_compile_definitions(test_app_cm7 PRIVATE IPC_MAILBOX_HOST_TEST)
