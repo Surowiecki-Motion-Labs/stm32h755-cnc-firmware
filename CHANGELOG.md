@@ -4,6 +4,15 @@ All notable changes to the STM32H755 CNC firmware are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.1.1] - 2026-12-17
+
+### Fixed
+- CM4 stepgen: the final STEP pulse of a segment was cut short (STEP forced low in the same
+  TIM1 tick by `stepgen_finish_segment()`, < 1 us instead of 10 us) which could make the
+  stepper driver miss the last step of every move. The segment now completes in the TIM2
+  pulse-finished callback, so the last pulse keeps the full `STEP_PULSE_WIDTH_US` width.
+  Found by the host simulator (`cnc-firmware-simulator`) measuring STEP pulse widths.
+
 ## [1.1.0] - 2026-12-17
 
 ### Added
@@ -42,5 +51,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (USB CDC text protocol, G-code parser, 32-line program buffer, IPC mailbox) and CM4
   (STEP/DIR generator on TIM1/TIM2, logical homing, spindle and RT status).
 
+[1.1.1]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.1.1
 [1.1.0]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.1.0
 [1.0.0]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.0.0
