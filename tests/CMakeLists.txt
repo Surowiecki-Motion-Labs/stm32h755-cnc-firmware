@@ -81,3 +81,9 @@ add_host_test(test_rt_status
     ${REPO_ROOT}/CM4/safety/Src/safety.c
     ${REPO_ROOT}/CM4/spindle/Src/spindle.c
     ${REPO_ROOT}/CM4/motion/Src/stepgen.c)
+
+# --- CM4 interrupt vector wiring -------------------------------------------
+add_host_test(test_cm4_irq
+    host/test_cm4_irq.c
+    host/mock_hal.c
+    ${REPO_ROOT}/CM4/Core/Src/stm32h7xx_it.c)
