@@ -14,13 +14,19 @@ extern "C" {
 typedef struct
 {
     volatile uint32_t cmd_pending;
+    volatile uint32_t cmd_id;      /* sequence number set by CM7 before cmd_pending = 1 */
+    volatile uint32_t ack_id;      /* cmd_id acknowledged by CM4 */
+    volatile uint32_t ack_result;  /* ipc_ack_result_t */
     ipc_command_t com;
 
     rt_status_t status;
 
 } ipc_mailbox_t;
 
-#if defined(CORE_CM7)
+#if defined(IPC_MAILBOX_HOST_TEST)
+extern ipc_mailbox_t g_ipc_mailbox_host;
+#define g_ipc_mailbox g_ipc_mailbox_host
+#elif defined(CORE_CM7)
 #define IPC_MAILBOX_ADDR   IPC_MAILBOX_ADDR_CM7
 
 #elif defined(CORE_CM4)
@@ -30,7 +36,9 @@ typedef struct
 #error "IPC_mailbox : nieznany rdzen CORE_CM7 albo CORE_CM4."
 #endif
 
+#ifndef IPC_MAILBOX_HOST_TEST
 #define g_ipc_mailbox (*(volatile ipc_mailbox_t *)IPC_MAILBOX_ADDR)
+#endif
 
 #ifdef __cplusplus
 }

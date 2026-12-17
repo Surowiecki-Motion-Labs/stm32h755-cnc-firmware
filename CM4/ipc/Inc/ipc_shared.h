@@ -19,6 +19,12 @@ typedef enum
     IPC_CMD_SPINDLE_STOP
 } ipc_cmd_type_t;
 
+typedef enum
+{
+    IPC_ACK_OK = 0,
+    IPC_ACK_REJECTED = 1
+} ipc_ack_result_t;
+
 
 typedef struct
 {

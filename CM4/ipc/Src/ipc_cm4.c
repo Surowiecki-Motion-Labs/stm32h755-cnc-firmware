@@ -9,19 +9,38 @@ void ipc_cm4_poll(void)
 {
 }
 
-uint8_t ipc_cm4_pop_command(ipc_command_t *com)
+uint8_t ipc_cm4_pop_command(ipc_command_t *com, uint32_t *out_cmd_id)
 {
+    ipc_command_t copy;
+    uint32_t id;
+
     if (com == 0)
         return 0;
 
     if (!g_ipc_mailbox.cmd_pending)
         return 0;
 
-    *com = g_ipc_mailbox.com;
-    g_ipc_mailbox.cmd_pending = 0;
+    copy = g_ipc_mailbox.com;
+    id = g_ipc_mailbox.cmd_id;
+
+    /* release the mailbox before handing the copy to the caller */
     g_ipc_mailbox.com.type = IPC_CMD_NONE;
+    g_ipc_mailbox.cmd_pending = 0;
+
+    *com = copy;
+
+    if (out_cmd_id != 0)
+    {
+        *out_cmd_id = id;
+    }
 
     return 1;
+}
+
+void ipc_cm4_ack_command(uint32_t cmd_id, uint8_t accepted)
+{
+    g_ipc_mailbox.ack_result = accepted ? (uint32_t)IPC_ACK_OK : (uint32_t)IPC_ACK_REJECTED;
+    g_ipc_mailbox.ack_id = cmd_id;
 }
 
 void ipc_cm4_push_status(const rt_status_t *status)
