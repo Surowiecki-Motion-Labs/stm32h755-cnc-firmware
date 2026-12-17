@@ -133,8 +133,11 @@ static void init_resets_mailbox_and_counter(void)
     CHECK_EQ(g_ipc_mailbox.ack_id, 0);
     CHECK_EQ(g_ipc_mailbox.com.type, IPC_CMD_NONE);
     CHECK_EQ(ipc_cm7_poll_ack(id, &accepted), 0);
-    CHECK_EQ(ipc_cm7_get_status()->feed_override_percent, FEED_OVERRIDE_DEFAULT);
-    CHECK_EQ(ipc_cm7_get_status()->spindle_override_percent, SPINDLE_OVERRIDE_DEFAULT);
+    rt_status_t snap;
+    CHECK_EQ(ipc_cm7_read_status(&snap), 1);
+    CHECK_EQ(snap.feed_override_percent, FEED_OVERRIDE_DEFAULT);
+    CHECK_EQ(snap.spindle_override_percent, SPINDLE_OVERRIDE_DEFAULT);
+    CHECK_EQ(g_ipc_mailbox.status_seq, 0);
 
     CHECK_EQ(ipc_cm7_send_command(&cmd), 1);
     CHECK_EQ(ipc_cm7_get_last_cmd_id(), 1);
@@ -152,6 +155,87 @@ static void pop_without_pending_command_fails(void)
     CHECK_EQ(ipc_cm7_send_command(0), 0);
 }
 
+/*
+ * Issue #8: CM4 publishes the RT status through a seqlock (status_seq even =
+ * stable, odd = update in progress) and CM7 reads a consistent snapshot.
+ */
+static void status_push_and_snapshot(void)
+{
+    rt_status_t src = rt_status_t_default();
+    rt_status_t out;
+
+    setup();
+    CHECK_EQ(g_ipc_mailbox.status_seq, 0);
+
+    src.position_steps[AXIS_X] = 1280;
+    src.position_um[AXIS_X] = 1000;
+    src.target_steps[AXIS_X] = 2560;
+    src.target_um[AXIS_X] = 2000;
+    src.remaining_steps[AXIS_X] = 1280;
+    src.remaining_um[AXIS_X] = 1000;
+    src.base_feed = 1000;
+    src.effective_feed = 800;
+    src.feed_override_percent = 80;
+    src.spindle_on = 1;
+    src.spindle_base_rpm = 12000;
+    src.spindle_effective_rpm = 9600;
+    src.spindle_override_percent = 80;
+    src.spindle_dir_cw = 1;
+    src.busy = 1;
+    src.homed[AXIS_X] = 1;
+
+    ipc_cm4_push_status(&src);
+    CHECK_EQ(g_ipc_mailbox.status_seq, 2);
+
+    CHECK_EQ(ipc_cm7_read_status(&out), 1);
+    CHECK_EQ(out.position_steps[AXIS_X], 1280);
+    CHECK_EQ(out.position_um[AXIS_X], 1000);
+    CHECK_EQ(out.target_steps[AXIS_X], 2560);
+    CHECK_EQ(out.target_um[AXIS_X], 2000);
+    CHECK_EQ(out.remaining_steps[AXIS_X], 1280);
+    CHECK_EQ(out.remaining_um[AXIS_X], 1000);
+    CHECK_EQ(out.base_feed, 1000);
+    CHECK_EQ(out.effective_feed, 800);
+    CHECK_EQ(out.feed_override_percent, 80);
+    CHECK_EQ(out.spindle_on, 1);
+    CHECK_EQ(out.spindle_base_rpm, 12000);
+    CHECK_EQ(out.spindle_effective_rpm, 9600);
+    CHECK_EQ(out.spindle_override_percent, 80);
+    CHECK_EQ(out.spindle_dir_cw, 1);
+    CHECK_EQ(out.busy, 1);
+    CHECK_EQ(out.homed[AXIS_X], 1);
+
+    /* second publish produces a newer even sequence */
+    src.busy = 0;
+    src.position_steps[AXIS_X] = 2560;
+    src.feed_override_percent = 100;
+    ipc_cm4_push_status(&src);
+    CHECK_EQ(g_ipc_mailbox.status_seq, 4);
+
+    CHECK_EQ(ipc_cm7_read_status(&out), 1);
+    CHECK_EQ(out.position_steps[AXIS_X], 2560);
+    CHECK_EQ(out.feed_override_percent, 100);
+    CHECK_EQ(out.busy, 0);
+}
+
+static void status_snapshot_rejects_update_in_progress(void)
+{
+    rt_status_t out;
+
+    setup();
+
+    /* odd sequence = CM4 is in the middle of updating status */
+    g_ipc_mailbox.status_seq = 7;
+    CHECK_EQ(ipc_cm7_read_status(&out), 0);
+
+    g_ipc_mailbox.status_seq = 8;
+    g_ipc_mailbox.status.busy = 1;
+    CHECK_EQ(ipc_cm7_read_status(&out), 1);
+    CHECK_EQ(out.busy, 1);
+
+    CHECK_EQ(ipc_cm7_read_status(0), 0);
+}
+
 int main(void)
 {
     RUN_TEST(send_pop_ack_roundtrip);
@@ -159,6 +243,8 @@ int main(void)
     RUN_TEST(stale_ack_does_not_complete_new_command);
     RUN_TEST(init_resets_mailbox_and_counter);
     RUN_TEST(pop_without_pending_command_fails);
+    RUN_TEST(status_push_and_snapshot);
+    RUN_TEST(status_snapshot_rejects_update_in_progress);
 
     return test_summary("ipc");
 }
