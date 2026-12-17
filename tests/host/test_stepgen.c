@@ -459,7 +459,7 @@ static void start_is_non_blocking_and_staged(void)
 static void start_while_enabled_only_waits_for_dir_setup(void)
 {
     m_segment_t first = make_segment(10, 0, 0, 1000);
-    m_segment_t second = make_segment(20, 0, 0, 1000);
+    m_segment_t second = make_segment(-10, 0, 0, 1000); /* direction change */
 
     setup();
 
@@ -480,7 +480,7 @@ static void start_while_enabled_only_waits_for_dir_setup(void)
     CHECK_EQ(axis_get_pos(AXIS_X), 10);
     CHECK_EQ(mock_hal.gpioe_out & ENA_BIT, 0); /* still enabled (idle timeout not reached) */
 
-    /* second start with drivers already enabled: only DIR setup (2 ms) is needed */
+    /* second start with drivers already enabled and DIR changed: DIR setup (2 ms) needed */
     uint32_t delays_before = mock_hal.delay_total_ms;
     uint32_t starts_before = mock_hal.tim_start_calls[0];
 
@@ -497,6 +497,76 @@ static void start_while_enabled_only_waits_for_dir_setup(void)
     sg_run_idle();
     CHECK_EQ(mock_hal.tim_running[0], 1);
     CHECK_EQ(mock_hal.delay_total_ms, delays_before);
+}
+
+/*
+ * Issue #30: a queued segment in the same direction starts immediately without
+ * the 2 ms DIR setup gap; a direction change still waits for DIR setup.
+ */
+static void same_direction_restart_skips_dir_setup(void)
+{
+    m_segment_t first = make_segment(2, 0, 0, 1000);
+    m_segment_t second = make_segment(4, 0, 0, 1000);
+
+    setup();
+
+    CHECK_EQ(start_and_settle(&first), 1);
+    tick_tim1();
+    tick_tim2();
+    tick_tim1();
+    tick_tim2();
+    CHECK_EQ(sg_is_busy(), 0);
+    CHECK_EQ(axis_get_pos(AXIS_X), 2);
+    CHECK_EQ(mock_hal.gpioe_out & ENA_BIT, 0); /* still enabled */
+
+    const uint32_t starts_before = mock_hal.tim_start_calls[0];
+
+    /* same direction: TIM1 starts right inside sg_start, no DIR setup wait */
+    CHECK_EQ(sg_start(&second), 1);
+    CHECK_EQ(sg_is_busy(), 1);
+    CHECK_EQ(mock_hal.tim_running[0], 1);
+    CHECK_EQ(mock_hal.tim_start_calls[0], starts_before + 1);
+    CHECK_EQ(mock_hal.delay_total_ms, 0);
+
+    tick_tim1();
+    tick_tim2();
+    CHECK_EQ(axis_get_pos(AXIS_X), 3);
+    tick_tim1();
+    tick_tim2();
+    CHECK_EQ(axis_get_pos(AXIS_X), 4);
+    CHECK_EQ(sg_is_busy(), 0);
+}
+
+static void direction_change_still_waits_for_dir_setup(void)
+{
+    m_segment_t first = make_segment(2, 0, 0, 1000);
+    m_segment_t back = make_segment(-2, 0, 0, 1000);
+
+    setup();
+
+    CHECK_EQ(start_and_settle(&first), 1);
+    tick_tim1();
+    tick_tim2();
+    tick_tim1();
+    tick_tim2();
+    CHECK_EQ(sg_is_busy(), 0);
+    CHECK_EQ(axis_get_pos(AXIS_X), 2);
+
+    CHECK_EQ(sg_start(&back), 1);
+    CHECK_EQ(mock_hal.gpioe_out & X_DIR_BIT, 0); /* direction pin changed */
+    CHECK_EQ(mock_hal.tim_running[0], 0);        /* must wait for DIR setup */
+
+    mock_hal.tick_ms += STEPGEN_DIR_SETUP_MS;
+    sg_run_idle();
+    CHECK_EQ(mock_hal.tim_running[0], 1);
+
+    for (int i = 0; i < 4; i++)
+    {
+        tick_tim1();
+        tick_tim2();
+    }
+    CHECK_EQ(sg_is_busy(), 0);
+    CHECK_EQ(axis_get_pos(AXIS_X), -2);
 }
 
 static void stop_aborts_motion_and_disables_drivers(void)
@@ -542,6 +612,8 @@ int main(void)
     RUN_TEST(timer_config_matches_one_mhz_tick);
     RUN_TEST(start_is_non_blocking_and_staged);
     RUN_TEST(start_while_enabled_only_waits_for_dir_setup);
+    RUN_TEST(same_direction_restart_skips_dir_setup);
+    RUN_TEST(direction_change_still_waits_for_dir_setup);
     RUN_TEST(hold_stops_pulses_and_resume_continues);
     RUN_TEST(stop_aborts_motion_and_disables_drivers);
 
