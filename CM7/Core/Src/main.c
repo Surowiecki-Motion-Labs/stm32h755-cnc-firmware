@@ -25,7 +25,7 @@
 /* USER CODE BEGIN Includes */
 #include "logger.h"
 
-#include "../../app/Inc/app.h"
+#include "app.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/

@@ -2,7 +2,7 @@
 #define PROGRAM_MANAGER_H
 
 #include <stdint.h>
-#include "../../app/Inc/app.h"
+#include "app.h"
 #include "config_cm7.h"
 
 #define PM_MAX_LINES    PROGRAM_MAX_LINES

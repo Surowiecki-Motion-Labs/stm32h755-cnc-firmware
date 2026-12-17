@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include "ipc_shared.h"
 #include "ipc_mailbox.h"
-#include "../../../CM4/rt_status/Inc/rt_status.h"
+#include "rt_status.h"
 
 #ifdef __cplusplus
 extern "C" {

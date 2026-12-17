@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include "machine_state.h"
 #include "gcode_parser.h"
-#include "../Inc/ipc_shared.h"
+#include "ipc_shared.h"
 
 typedef enum
 {

@@ -45,36 +45,27 @@
 									<listOptionValue builtIn="false" value="USE_PWR_DIRECT_SMPS_SUPPLY"/>
 								</option>
 								<option IS_BUILTIN_EMPTY="false" IS_VALUE_EMPTY="false" id="com.st.stm32cube.ide.mcu.gnu.managedbuild.tool.c.compiler.option.includepaths.1288062937" name="Include paths (-I)" superClass="com.st.stm32cube.ide.mcu.gnu.managedbuild.tool.c.compiler.option.includepaths" useByScannerDiscovery="false" valueType="includePath">
-									<listOptionValue builtIn="false" value="../Core/Inc"/>
-									<listOptionValue builtIn="false" value="&quot;${workspace_loc:/cnc_controler_h755}&quot;"/>
-									<listOptionValue builtIn="false" value="&quot;${workspace_loc:/cnc_controler_h755/CM7/logger/Inc}&quot;"/>
-									<listOptionValue builtIn="false" value="&quot;${workspace_loc:/${ProjName}/logger}&quot;"/>
-									<listOptionValue builtIn="false" value="&quot;${workspace_loc:/cnc_controler_h755/CM7/USB_DEVICE/App}&quot;"/>
-									<listOptionValue builtIn="false" value="&quot;${workspace_loc:/cnc_controler_h755/CM7/USB_DEVICE/Target}&quot;"/>
-									<listOptionValue builtIn="false" value="&quot;${workspace_loc:/cnc_controler_h755/CM7/USB_DEVICE}&quot;"/>
-									<listOptionValue builtIn="false" value="&quot;${workspace_loc:/cnc_controler_h755_CM7/program_manager/Inc}&quot;"/>
-									<listOptionValue builtIn="false" value="&quot;${workspace_loc:/cnc_controler_h755_CM4/ipc/Inc}&quot;"/>
-									<listOptionValue builtIn="false" value="&quot;${workspace_loc:/cnc_controler_h755/CM4/motion/Inc}&quot;"/>
-									<listOptionValue builtIn="false" value="&quot;${workspace_loc:/cnc_controler_h755/CM4/axis/Inc}&quot;"/>
-									<listOptionValue builtIn="false" value="&quot;${workspace_loc:/cnc_controler_h755/CM4/status/Inc}&quot;"/>
-									<listOptionValue builtIn="false" value="../console/Inc"/>
-									<listOptionValue builtIn="false" value="../gcode/Inc"/>
-									<listOptionValue builtIn="false" value="../ipc/Inc"/>
-									<listOptionValue builtIn="false" value="../machine_state/Inc"/>
-									<listOptionValue builtIn="false" value="../motion_cmd/Inc"/>
-									<listOptionValue builtIn="false" value="../app_cm7_core/Inc"/>
-									<listOptionValue builtIn="false" value="../../Drivers/STM32H7xx_HAL_Driver/Inc"/>
-									<listOptionValue builtIn="false" value="../../Drivers/STM32H7xx_HAL_Driver/Inc/Legacy"/>
-									<listOptionValue builtIn="false" value="../../Drivers/CMSIS/Device/ST/STM32H7xx/Include"/>
-									<listOptionValue builtIn="false" value="../../Drivers/CMSIS/Include"/>
-									<listOptionValue builtIn="false" value="../USB_DEVICE/App"/>
-									<listOptionValue builtIn="false" value="../USB_DEVICE/Target"/>
-									<listOptionValue builtIn="false" value="../../Middlewares/ST/STM32_USB_Device_Library/Core/Inc"/>
-									<listOptionValue builtIn="false" value="../../Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Inc"/>
-									<listOptionValue builtIn="false" value="&quot;${workspace_loc:/${ProjName}/USB_DEVICE}&quot;"/>
-									<listOptionValue builtIn="false" value="&quot;${workspace_loc:/${ProjName}/USB_DEVICE/App}&quot;"/>
-									<listOptionValue builtIn="false" value="&quot;${workspace_loc:/${ProjName}/USB_DEVICE/Target}&quot;"/>
-									<listOptionValue builtIn="false" value="&quot;C:\Users\Bolo\Documents\cnc_controler_h755\cnc_controler_h755&quot;"/>
+					<listOptionValue builtIn="false" value="../Core/Inc"/>
+					<listOptionValue builtIn="false" value="../app/Inc"/>
+					<listOptionValue builtIn="false" value="../gcode/Inc"/>
+					<listOptionValue builtIn="false" value="../ipc/Inc"/>
+					<listOptionValue builtIn="false" value="../logger/Inc"/>
+					<listOptionValue builtIn="false" value="../machine_state/Inc"/>
+					<listOptionValue builtIn="false" value="../motion_cmd/Inc"/>
+					<listOptionValue builtIn="false" value="../program_manager/Inc"/>
+					<listOptionValue builtIn="false" value="../USB_DEVICE/App"/>
+					<listOptionValue builtIn="false" value="../USB_DEVICE/Target"/>
+					<listOptionValue builtIn="false" value="../.."/>
+					<listOptionValue builtIn="false" value="../../CM4/axis/Inc"/>
+					<listOptionValue builtIn="false" value="../../CM4/ipc/Inc"/>
+					<listOptionValue builtIn="false" value="../../CM4/motion/Inc"/>
+					<listOptionValue builtIn="false" value="../../CM4/rt_status/Inc"/>
+					<listOptionValue builtIn="false" value="../../Drivers/STM32H7xx_HAL_Driver/Inc"/>
+					<listOptionValue builtIn="false" value="../../Drivers/STM32H7xx_HAL_Driver/Inc/Legacy"/>
+					<listOptionValue builtIn="false" value="../../Drivers/CMSIS/Device/ST/STM32H7xx/Include"/>
+					<listOptionValue builtIn="false" value="../../Drivers/CMSIS/Include"/>
+					<listOptionValue builtIn="false" value="../../Middlewares/ST/STM32_USB_Device_Library/Core/Inc"/>
+					<listOptionValue builtIn="false" value="../../Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Inc"/>
 								</option>
 								<inputType id="com.st.stm32cube.ide.mcu.gnu.managedbuild.tool.c.compiler.input.c.471636394" superClass="com.st.stm32cube.ide.mcu.gnu.managedbuild.tool.c.compiler.input.c"/>
 							</tool>
@@ -158,15 +149,27 @@
 									<listOptionValue builtIn="false" value="USE_PWR_DIRECT_SMPS_SUPPLY"/>
 								</option>
 								<option IS_BUILTIN_EMPTY="false" IS_VALUE_EMPTY="false" id="com.st.stm32cube.ide.mcu.gnu.managedbuild.tool.c.compiler.option.includepaths.1983185931" name="Include paths (-I)" superClass="com.st.stm32cube.ide.mcu.gnu.managedbuild.tool.c.compiler.option.includepaths" useByScannerDiscovery="false" valueType="includePath">
-									<listOptionValue builtIn="false" value="../Core/Inc"/>
-									<listOptionValue builtIn="false" value="../../Drivers/STM32H7xx_HAL_Driver/Inc"/>
-									<listOptionValue builtIn="false" value="../../Drivers/STM32H7xx_HAL_Driver/Inc/Legacy"/>
-									<listOptionValue builtIn="false" value="../../Drivers/CMSIS/Device/ST/STM32H7xx/Include"/>
-									<listOptionValue builtIn="false" value="../../Drivers/CMSIS/Include"/>
-									<listOptionValue builtIn="false" value="../USB_DEVICE/App"/>
-									<listOptionValue builtIn="false" value="../USB_DEVICE/Target"/>
-									<listOptionValue builtIn="false" value="../../Middlewares/ST/STM32_USB_Device_Library/Core/Inc"/>
-									<listOptionValue builtIn="false" value="../../Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Inc"/>
+					<listOptionValue builtIn="false" value="../Core/Inc"/>
+					<listOptionValue builtIn="false" value="../app/Inc"/>
+					<listOptionValue builtIn="false" value="../gcode/Inc"/>
+					<listOptionValue builtIn="false" value="../ipc/Inc"/>
+					<listOptionValue builtIn="false" value="../logger/Inc"/>
+					<listOptionValue builtIn="false" value="../machine_state/Inc"/>
+					<listOptionValue builtIn="false" value="../motion_cmd/Inc"/>
+					<listOptionValue builtIn="false" value="../program_manager/Inc"/>
+					<listOptionValue builtIn="false" value="../USB_DEVICE/App"/>
+					<listOptionValue builtIn="false" value="../USB_DEVICE/Target"/>
+					<listOptionValue builtIn="false" value="../.."/>
+					<listOptionValue builtIn="false" value="../../CM4/axis/Inc"/>
+					<listOptionValue builtIn="false" value="../../CM4/ipc/Inc"/>
+					<listOptionValue builtIn="false" value="../../CM4/motion/Inc"/>
+					<listOptionValue builtIn="false" value="../../CM4/rt_status/Inc"/>
+					<listOptionValue builtIn="false" value="../../Drivers/STM32H7xx_HAL_Driver/Inc"/>
+					<listOptionValue builtIn="false" value="../../Drivers/STM32H7xx_HAL_Driver/Inc/Legacy"/>
+					<listOptionValue builtIn="false" value="../../Drivers/CMSIS/Device/ST/STM32H7xx/Include"/>
+					<listOptionValue builtIn="false" value="../../Drivers/CMSIS/Include"/>
+					<listOptionValue builtIn="false" value="../../Middlewares/ST/STM32_USB_Device_Library/Core/Inc"/>
+					<listOptionValue builtIn="false" value="../../Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Inc"/>
 								</option>
 								<inputType id="com.st.stm32cube.ide.mcu.gnu.managedbuild.tool.c.compiler.input.c.978294297" superClass="com.st.stm32cube.ide.mcu.gnu.managedbuild.tool.c.compiler.input.c"/>
 							</tool>
