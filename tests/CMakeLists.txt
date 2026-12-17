@@ -130,5 +130,9 @@ add_host_test(test_usb_rx
     host/test_usb_rx.c
     ${REPO_ROOT}/CM7/USB_DEVICE/App/usb_rx.c)
 
+add_host_test(test_usb_tx
+    host/test_usb_tx.c
+    ${REPO_ROOT}/CM7/USB_DEVICE/App/usb_tx.c)
+
 add_host_test(test_version
     host/test_version.c)
