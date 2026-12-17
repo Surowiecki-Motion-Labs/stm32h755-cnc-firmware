@@ -30,6 +30,11 @@ która rejestruje wywołania (piny GPIO, rejestry ARR timerów, przerwania).
 | `test_spindle` | logika wrzeciona | `CM4/spindle` |
 | `test_stepgen` | generator STEP (Bresenham, override, hold/resume) | `CM4/motion`, `CM4/axis`, `CM4/safety` |
 | `test_rt_status` | model statusu RT | `CM4/rt_status` (+ zależności) |
+| `test_homing` | logiczne bazowanie (busy 1→0) | `CM4/homing`, `CM4/axis`, `CM4/safety` |
+| `test_cm4_irq` | wektory przerwań CM4 → HAL | `CM4/Core/Src/stm32h7xx_it.c` |
+| `test_ipc` | handshake IPC (cmd_id/ack) | `CM7/ipc`, `CM4/ipc`, `CM7/logger` |
+| `test_app_cm7` | przepływ programu CM7 z symulowanym CM4 | `CM7/app`, `CM7/program_manager`, `CM7/motion_cmd`, `CM7/gcode`, `CM7/machine_state`, `CM7/ipc`, `CM4/ipc`, `CM7/logger` |
+| `test_usb_rx` | ring bufora odbioru USB (wiele linii w pakiecie) | `CM7/USB_DEVICE/App/usb_rx.c` |
 
 ### Dodawanie testów
 

@@ -34,6 +34,7 @@
 #include <stdlib.h>
 #include "config.h"
 #include "config_cm7.h"
+#include "usb_rx.h"
 
 #include "../../app/Inc/app.h"
 /* USER CODE END INCLUDE */
@@ -43,10 +44,7 @@
 /* Private macro -------------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-static char rx_line_buf[USB_RX_LINE_BUF_SIZE];
-static uint16_t rx_line_idx = 0;
-static uint8_t rx_line_ready = 0;
-
+/* RX bytes are queued by the USB ISR into usb_rx and processed in the main loop. */
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE END PV */
@@ -147,7 +145,7 @@ static int8_t CDC_TransmitCplt_FS(uint8_t *pbuf, uint32_t *Len, uint8_t epnum);
 
 /* USER CODE BEGIN PRIVATE_FUNCTIONS_DECLARATION */
 static void usb_send_text(const char *text);
-static void process_received_line(void);
+static void process_received_line(const char *line);
 static uint8_t starts_with(const char *text, const char *prefix);
 
 static void usb_send_text(const char *text)
@@ -178,13 +176,13 @@ static void usb_send_text(const char *text)
     while (ret == USBD_BUSY && tries < USB_TX_RETRY_COUNT);
 }
 
-static void process_received_line(void)
+static void process_received_line(const char *line)
 {
     char tx_buf[USB_TX_LINE_BUF_SIZE];
 
-    if (starts_with(rx_line_buf, "GC:"))
+    if (starts_with(line, "GC:"))
     {
-        const char *gline = rx_line_buf + 3;
+        const char *gline = line + 3;
         app_proc_res_t res = app_process_line(gline);
 
         if (res.res == APP_RES_OK)
@@ -225,9 +223,9 @@ static void process_received_line(void)
         return;
     }
 
-    if (starts_with(rx_line_buf, "ADD:"))
+    if (starts_with(line, "ADD:"))
     {
-        const char *gline = rx_line_buf + 4;
+        const char *gline = line + 4;
         app_proc_res_t res = app_add_line(gline);
 
         if (res.res == APP_RES_OK)
@@ -276,9 +274,9 @@ static void process_received_line(void)
         return;
     }
 
-    if (starts_with(rx_line_buf, "FOVR:"))
+    if (starts_with(line, "FOVR:"))
     {
-        const char *value_str = rx_line_buf + 5;
+        const char *value_str = line + 5;
         int percent = atoi(value_str);
 
         if (percent < FEED_OVERRIDE_MIN)
@@ -301,9 +299,9 @@ static void process_received_line(void)
         usb_send_text(tx_buf);
         return;
     }
-    if (starts_with(rx_line_buf, "SOVR:"))
+    if (starts_with(line, "SOVR:"))
     {
-        const char *value_str = rx_line_buf + 5;
+        const char *value_str = line + 5;
         int percent = atoi(value_str);
 
         if (percent < SPINDLE_OVERRIDE_MIN)
@@ -327,7 +325,7 @@ static void process_received_line(void)
         return;
     }
 
-    if (strcmp(rx_line_buf, "RUN;") == 0)
+    if (strcmp(line, "RUN;") == 0)
     {
         logger_clear();
         logger_arm_ms(LOG_ARM_ON_RUN_MS);
@@ -342,7 +340,7 @@ static void process_received_line(void)
         return;
     }
 
-    if (strcmp(rx_line_buf, "PAUSE;") == 0)
+    if (strcmp(line, "PAUSE;") == 0)
     {
         app_proc_res_t res = app_pause_program();
 
@@ -354,7 +352,7 @@ static void process_received_line(void)
         return;
     }
 
-    if (strcmp(rx_line_buf, "RESUME;") == 0)
+    if (strcmp(line, "RESUME;") == 0)
     {
         app_proc_res_t res = app_resume_program();
 
@@ -366,7 +364,7 @@ static void process_received_line(void)
         return;
     }
 
-    if (strcmp(rx_line_buf, "STOP;") == 0)
+    if (strcmp(line, "STOP;") == 0)
     {
         app_proc_res_t res = app_stop_program();
 
@@ -378,7 +376,7 @@ static void process_received_line(void)
         return;
     }
 
-    if (strcmp(rx_line_buf, "CLEAR;") == 0)
+    if (strcmp(line, "CLEAR;") == 0)
     {
         app_proc_res_t res = app_clear_program();
 
@@ -390,7 +388,7 @@ static void process_received_line(void)
         return;
     }
 
-    if (strcmp(rx_line_buf, "STATUS;") == 0)
+    if (strcmp(line, "STATUS;") == 0)
     {
         app_pm_state_t st = app_get_program_state();
         uint16_t count = app_get_program_count();
@@ -419,14 +417,14 @@ static void process_received_line(void)
         return;
     }
 
-    if (strcmp(rx_line_buf, "LOGCLR;") == 0)
+    if (strcmp(line, "LOGCLR;") == 0)
     {
         logger_clear();
         usb_send_text("OK:LOGCLR\r\n");
         return;
     }
 
-    if (strcmp(rx_line_buf, "LOGS;") == 0)
+    if (strcmp(line, "LOGS;") == 0)
     {
         const char *log_buf = logger_get_buffer();
 
@@ -443,7 +441,7 @@ static void process_received_line(void)
         return;
     }
 
-    if (strcmp(rx_line_buf, "RTSTATUS;") == 0)
+    if (strcmp(line, "RTSTATUS;") == 0)
     {
         const rt_status_t *rt = ipc_cm7_get_status();
 
@@ -511,8 +509,31 @@ static void process_received_line(void)
         return;
     }
 
-    snprintf(tx_buf, sizeof(tx_buf), "ERR:UNKNOWN [%s]\r\n", rx_line_buf);
+    snprintf(tx_buf, sizeof(tx_buf), "ERR:UNKNOWN [%s]\r\n", line);
     usb_send_text(tx_buf);
+}
+
+/*
+ * Main-loop handler: drains all complete lines queued by the USB ISR.
+ * Never called from interrupt context, so command processing, logging and
+ * the TX retry loop do not run inside the USB interrupt.
+ */
+void usb_cdc_poll(void)
+{
+    char line[USB_RX_LINE_BUF_SIZE];
+    usb_rx_result_t res;
+
+    while ((res = usb_rx_get_line(line, (uint16_t)sizeof(line))) != USB_RX_NO_LINE)
+    {
+        if (res == USB_RX_LINE_OVERFLOW)
+        {
+            usb_send_text("ERR:OVF\r\n");
+        }
+        else
+        {
+            process_received_line(line);
+        }
+    }
 }
 
 static uint8_t starts_with(const char *text, const char *prefix)
@@ -558,6 +579,7 @@ USBD_CDC_ItfTypeDef USBD_Interface_fops_FS =
 static int8_t CDC_Init_FS(void)
 {
   /* USER CODE BEGIN 3 */
+  usb_rx_init();
   USBD_CDC_SetTxBuffer(&hUsbDeviceFS, UserTxBufferFS, 0);
   USBD_CDC_SetRxBuffer(&hUsbDeviceFS, UserRxBufferFS);
   return (USBD_OK);
@@ -640,41 +662,10 @@ static int8_t CDC_Control_FS(uint8_t cmd, uint8_t* pbuf, uint16_t length)
 static int8_t CDC_Receive_FS(uint8_t* Buf, uint32_t *Len)
 {
   /* USER CODE BEGIN 6 */
-
+  /* ISR context: only queue the bytes, commands are parsed in usb_cdc_poll() */
   for (uint32_t i = 0; i < *Len; i++)
   {
-      uint8_t c = Buf[i];
-
-      if (c == '\r' || c == '\n')
-      {
-          if (rx_line_idx > 0)
-          {
-              rx_line_buf[rx_line_idx] = '\0';
-              rx_line_ready = 1;
-          }
-      }
-      else
-      {
-          if (rx_line_idx < (sizeof(rx_line_buf) - 1))
-          {
-              rx_line_buf[rx_line_idx++] = c;
-          }
-          else
-          {
-              rx_line_idx = 0;
-              rx_line_buf[0] = '\0';
-              usb_send_text("ERR:OVF\r\n");
-          }
-      }
-  }
-
-  if (rx_line_ready)
-  {
-      process_received_line();
-
-      rx_line_idx = 0;
-      rx_line_ready = 0;
-      rx_line_buf[0] = '\0';
+      usb_rx_isr_push(Buf[i]);
   }
 
   USBD_CDC_SetRxBuffer(&hUsbDeviceFS, UserRxBufferFS);
