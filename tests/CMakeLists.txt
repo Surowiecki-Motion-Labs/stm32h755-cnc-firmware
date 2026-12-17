@@ -120,3 +120,6 @@ target_compile_definitions(test_app_cm7 PRIVATE IPC_MAILBOX_HOST_TEST)
 add_host_test(test_usb_rx
     host/test_usb_rx.c
     ${REPO_ROOT}/CM7/USB_DEVICE/App/usb_rx.c)
+
+add_host_test(test_version
+    host/test_version.c)

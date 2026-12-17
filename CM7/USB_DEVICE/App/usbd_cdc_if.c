@@ -35,6 +35,7 @@
 #include "config.h"
 #include "config_cm7.h"
 #include "usb_rx.h"
+#include "version.h"
 
 #include "app.h"
 /* USER CODE END INCLUDE */
@@ -441,6 +442,13 @@ static void process_received_line(const char *line)
         return;
     }
 
+    if (strcmp(line, "VER;") == 0)
+    {
+        snprintf(tx_buf, sizeof(tx_buf), "VER:%s\r\n", FW_VERSION_STRING);
+        usb_send_text(tx_buf);
+        return;
+    }
+
     if (strcmp(line, "RTSTATUS;") == 0)
     {
         rt_status_t rt_snapshot;
@@ -463,7 +471,7 @@ static void process_received_line(const char *line)
                  "RXRU=%ld;RYRU=%ld;RZRU=%ld;"
                  "BF=%lu;EF=%lu;FOVR=%u;"
                  "SPON=%u;SBRPM=%ld;SERPM=%ld;SOVR=%u;SDIR=%u;"
-                 "BUSY=%u;ALARM=%u;ESTOP=%u;HX=%u;HY=%u;HZ=%u;ALL=%u\r\n",
+                 "BUSY=%u;ALARM=%u;ESTOP=%u;HX=%u;HY=%u;HZ=%u;ALL=%u;VER=%s\r\n",
 
                  (long)rt->position_steps[0],
                  (long)rt->position_steps[1],
@@ -505,7 +513,8 @@ static void process_received_line(const char *line)
                  (unsigned)rt->homed[0],
                  (unsigned)rt->homed[1],
                  (unsigned)rt->homed[2],
-                 (unsigned)rt->all_homed);
+                 (unsigned)rt->all_homed,
+                 FW_VERSION_STRING);
 
         usb_send_text(tx_buf);
         return;
