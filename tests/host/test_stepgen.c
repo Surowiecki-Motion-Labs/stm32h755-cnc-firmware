@@ -164,8 +164,15 @@ static void bresenham_interpolation_moves_xy(void)
     CHECK_EQ(sg_get_remaining_steps(AXIS_Y), 1);
     CHECK_EQ(sg_is_busy(), 1);
 
-    /* final tick completes the segment and snaps to targets */
+    /* final tick raises the last STEP pulse(s); the segment finishes when TIM2 ends it */
     tick_tim1();
+    CHECK_EQ(sg_is_busy(), 1);
+    CHECK_EQ(mock_hal.gpioe_out & X_STEP_BIT, X_STEP_BIT);
+    CHECK_EQ(mock_hal.gpioe_out & Y_STEP_BIT, Y_STEP_BIT);
+    CHECK_EQ(mock_hal.gpioe_out & Z_STEP_BIT, 0);
+    CHECK_EQ(mock_hal.tim_running[1], 1);
+
+    tick_tim2();
     CHECK_EQ(sg_is_busy(), 0);
     CHECK_EQ(axis_get_pos(AXIS_X), 12800);
     CHECK_EQ(axis_get_pos(AXIS_Y), 6400);
@@ -337,6 +344,43 @@ static void hold_stops_pulses_and_resume_continues(void)
     CHECK_EQ(sg_resume(), 0);
 }
 
+/*
+ * Issue #26: the last STEP pulse of a segment must stay high for the full
+ * STEP_PULSE_WIDTH_US; finish_segment() may only run after TIM2 ends the pulse.
+ */
+static void final_pulse_is_not_truncated(void)
+{
+    m_segment_t seg = make_segment(3, 0, 0, 1000);
+
+    setup();
+    CHECK_EQ(start_and_settle(&seg), 1);
+
+    for (int i = 0; i < 2; i++)
+    {
+        tick_tim1();
+        tick_tim2();
+    }
+    CHECK_EQ(axis_get_pos(AXIS_X), 2);
+    CHECK_EQ(sg_is_busy(), 1);
+
+    /* final (3rd) tick raises STEP; TIM1 must not force it low immediately */
+    tick_tim1();
+    CHECK_EQ(axis_get_pos(AXIS_X), 3);
+    CHECK_EQ(mock_hal.gpioe_out & X_STEP_BIT, X_STEP_BIT); /* still high */
+    CHECK_EQ(sg_is_busy(), 1);                             /* finishes with the pulse */
+    CHECK_EQ(mock_hal.tim_running[0], 1);                  /* TIM1 still running */
+    CHECK_EQ(mock_hal.tim_running[1], 1);                  /* pulse timer running */
+
+    /* TIM2 callback (10 us later on hardware) lowers STEP and finishes the segment */
+    tick_tim2();
+    CHECK_EQ(mock_hal.gpioe_out & X_STEP_BIT, 0);
+    CHECK_EQ(sg_is_busy(), 0);
+    CHECK_EQ(mock_hal.tim_running[0], 0);
+    CHECK_EQ(mock_hal.tim_running[1], 0);
+    CHECK_EQ(axis_get_pos(AXIS_X), 3);
+    CHECK_EQ(sg_get_remaining_steps(AXIS_X), 0);
+}
+
 static void frequency_rounds_to_nearest_period_and_has_minimum(void)
 {
     m_segment_t seg = make_segment(6400, 0, 0, 1500);
@@ -494,6 +538,7 @@ int main(void)
     RUN_TEST(feed_override_rescales_active_timer);
     RUN_TEST(override_applied_at_start_and_default_feed_used);
     RUN_TEST(frequency_rounds_to_nearest_period_and_has_minimum);
+    RUN_TEST(final_pulse_is_not_truncated);
     RUN_TEST(timer_config_matches_one_mhz_tick);
     RUN_TEST(start_is_non_blocking_and_staged);
     RUN_TEST(start_while_enabled_only_waits_for_dir_setup);
