@@ -51,10 +51,21 @@ static const uint8_t stepgen_axis_positive_dir[AXIS_COUNT] =
     [AXIS_Z] = Z_DEFAULT_DIR
 };
 
+typedef enum
+{
+    SG_STAGE_IDLE = 0,
+    SG_STAGE_ENABLE_SETTLE,
+    SG_STAGE_DIR_SETUP,
+    SG_STAGE_RUNNING,
+    SG_STAGE_HELD
+} stepgen_stage_t;
+
 typedef struct
 {
     uint8_t busy;
     uint8_t held;
+    uint8_t stage;
+    uint32_t stage_started_ms;
 
     uint32_t feed_hz;
     uint32_t base_feed_hz;
@@ -78,6 +89,7 @@ static uint8_t sg_enable_active = 0U;
 static uint32_t sg_enable_last_active_ms = 0U;
 
 static void stepgen_hw_set_step_low_all(void);
+static void stepgen_hw_timer_start(void);
 static void stepgen_hw_timer_stop(void);
 static void stepgen_hw_pulse_timer_stop(void);
 static void stepgen_state_clear(void);
@@ -145,16 +157,56 @@ static void stepgen_enable_set(uint8_t enable)
     }
 }
 
-static void stepgen_enable_prepare_for_motion(void)
+/*
+ * Non-blocking start sequence: enable drivers (if needed), wait for the
+ * enable settle time, then wait for the DIR setup time and start TIM1.
+ * Advanced from sg_run_idle() on every control cycle (m_exec_run()).
+ */
+static void stepgen_begin_start_sequence(void)
 {
+    uint32_t now = HAL_GetTick();
+
     if (!sg_enable_active)
     {
         stepgen_enable_set(1U);
-        HAL_Delay(STEPGEN_ENABLE_SETTLE_MS);
+        sg.stage = SG_STAGE_ENABLE_SETTLE;
+    }
+    else
+    {
+        sg_enable_last_active_ms = now;
+        sg.stage = SG_STAGE_DIR_SETUP;
+    }
+
+    sg.stage_started_ms = now;
+}
+
+static void stepgen_process_start_sequence(void)
+{
+    uint32_t now;
+
+    if (sg.stage != SG_STAGE_ENABLE_SETTLE && sg.stage != SG_STAGE_DIR_SETUP)
+    {
         return;
     }
 
-    sg_enable_last_active_ms = HAL_GetTick();
+    now = HAL_GetTick();
+
+    if (sg.stage == SG_STAGE_ENABLE_SETTLE)
+    {
+        if ((uint32_t)(now - sg.stage_started_ms) >= STEPGEN_ENABLE_SETTLE_MS)
+        {
+            sg.stage = SG_STAGE_DIR_SETUP;
+            sg.stage_started_ms = now;
+        }
+        return;
+    }
+
+    /* SG_STAGE_DIR_SETUP */
+    if ((uint32_t)(now - sg.stage_started_ms) >= STEPGEN_DIR_SETUP_MS)
+    {
+        sg.stage = SG_STAGE_RUNNING;
+        stepgen_hw_timer_start();
+    }
 }
 
 static void stepgen_finish_segment(void)
@@ -298,6 +350,8 @@ static void stepgen_state_clear(void)
 {
     sg.busy = 0U;
     sg.held = 0U;
+    sg.stage = SG_STAGE_IDLE;
+    sg.stage_started_ms = 0U;
     sg.feed_hz = 0U;
     sg.base_feed_hz = 0U;
     sg.major_axis = AXIS_X;
@@ -440,10 +494,7 @@ uint8_t sg_start(const m_segment_t *segment)
     stepgen_hw_set_frequency(sg.feed_hz);
     stepgen_hw_pulse_timer_stop();
     stepgen_hw_set_step_low_all();
-    stepgen_enable_prepare_for_motion();
-    HAL_Delay(STEPGEN_DIR_SETUP_MS);
-
-    stepgen_hw_timer_start();
+    stepgen_begin_start_sequence();
 
     return 1U;
 }
@@ -456,6 +507,8 @@ uint8_t sg_hold(void)
     }
 
     sg.held = 1U;
+    sg.stage = SG_STAGE_HELD;
+    sg.stage_started_ms = HAL_GetTick();
 
     stepgen_hw_timer_stop();
     stepgen_hw_pulse_timer_stop();
@@ -487,10 +540,7 @@ uint8_t sg_resume(void)
     stepgen_hw_set_frequency(sg.feed_hz);
     stepgen_hw_pulse_timer_stop();
     stepgen_hw_set_step_low_all();
-    stepgen_enable_prepare_for_motion();
-    HAL_Delay(STEPGEN_DIR_SETUP_MS);
-
-    stepgen_hw_timer_start();
+    stepgen_begin_start_sequence();
 
     return 1U;
 }
@@ -499,7 +549,7 @@ void sg_time_tick(void)
 {
     uint8_t pulse_mask = 0U;
 
-    if (!sg.busy || sg.held)
+    if (!sg.busy || sg.held || sg.stage != SG_STAGE_RUNNING)
     {
         return;
     }
@@ -622,7 +672,16 @@ void sg_stop(void)
 
 void sg_run_idle(void)
 {
-    if (!sg_enable_active || sg.busy || sg.held)
+    if (sg.busy)
+    {
+        if (!sg.held)
+        {
+            stepgen_process_start_sequence();
+        }
+        return;
+    }
+
+    if (!sg_enable_active)
     {
         return;
     }

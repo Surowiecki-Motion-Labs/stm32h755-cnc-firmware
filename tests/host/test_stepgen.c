@@ -49,6 +49,21 @@ static m_segment_t make_segment(int32_t x, int32_t y, int32_t z, uint32_t feed)
     return seg;
 }
 
+static uint8_t start_and_settle(const m_segment_t *seg)
+{
+    uint8_t started = sg_start(seg);
+
+    if (started)
+    {
+        mock_hal.tick_ms += STEPGEN_ENABLE_SETTLE_MS;
+        sg_run_idle();
+        mock_hal.tick_ms += STEPGEN_DIR_SETUP_MS;
+        sg_run_idle();
+    }
+
+    return started;
+}
+
 static void init_sets_safe_outputs(void)
 {
     setup();
@@ -72,7 +87,7 @@ static void start_prepares_drivers_and_timer(void)
 
     setup();
 
-    CHECK_EQ(sg_start(&seg), 1);
+    CHECK_EQ(start_and_settle(&seg), 1);
     CHECK_EQ(sg_is_busy(), 1);
 
     /* driver enable is active-low */
@@ -83,9 +98,8 @@ static void start_prepares_drivers_and_timer(void)
     CHECK_EQ(mock_hal.gpioe_out & Y_DIR_BIT, Y_DIR_BIT);
     CHECK_EQ(mock_hal.gpioe_out & Z_DIR_BIT, Z_DIR_BIT);
 
-    /* settle (500 ms) + dir setup (2 ms) */
-    CHECK_EQ(mock_hal.delay_total_ms,
-             STEPGEN_ENABLE_SETTLE_MS + STEPGEN_DIR_SETUP_MS);
+    /* settle (500 ms) + dir setup (2 ms) elapsed via sg_run_idle(), no HAL_Delay */
+    CHECK_EQ(mock_hal.delay_total_ms, 0);
 
     CHECK_EQ(mock_hal.tim_running[0], 1);
     CHECK_EQ(mock_hal.tim_start_calls[0], 1);
@@ -125,7 +139,7 @@ static void bresenham_interpolation_moves_xy(void)
     int z_pulses = 0;
 
     setup();
-    CHECK_EQ(sg_start(&seg), 1);
+    CHECK_EQ(start_and_settle(&seg), 1);
 
     /* first 12799 major ticks are observable through the STEP pins */
     for (int i = 0; i < 12799; i++)
@@ -182,7 +196,7 @@ static void negative_move_sets_direction_and_counts_down(void)
     m_segment_t seg = make_segment(-640, 0, 0, 1000);
 
     setup();
-    CHECK_EQ(sg_start(&seg), 1);
+    CHECK_EQ(start_and_settle(&seg), 1);
     CHECK_EQ(mock_hal.gpioe_out & X_DIR_BIT, 0); /* negative direction */
 
     tick_tim1();
@@ -206,7 +220,7 @@ static void pulse_timer_controls_step_width(void)
     m_segment_t seg = make_segment(100, 0, 0, 1000);
 
     setup();
-    CHECK_EQ(sg_start(&seg), 1);
+    CHECK_EQ(start_and_settle(&seg), 1);
 
     tick_tim1();
     CHECK_EQ(mock_hal.tim_running[1], 1);
@@ -223,7 +237,7 @@ static void feed_override_rescales_active_timer(void)
     m_segment_t seg = make_segment(6400, 0, 0, 1000);
 
     setup();
-    CHECK_EQ(sg_start(&seg), 1);
+    CHECK_EQ(start_and_settle(&seg), 1);
     CHECK_EQ(mock_hal.tim_arr[0], (STEPGEN_TIMER_BASE_HZ / 1000U) - 1U);
 
     sg_set_f_override(50);
@@ -254,7 +268,7 @@ static void override_applied_at_start_and_default_feed_used(void)
     setup();
     sg_set_f_override(50);
 
-    CHECK_EQ(sg_start(&seg), 1);
+    CHECK_EQ(start_and_settle(&seg), 1);
     CHECK_EQ(sg_get_base_feed_hz(), 1000);
     CHECK_EQ(sg_get_effective_feed_hz(), 500);
     CHECK_EQ(mock_hal.tim_arr[0], (STEPGEN_TIMER_BASE_HZ / 500U) - 1U);
@@ -263,7 +277,7 @@ static void override_applied_at_start_and_default_feed_used(void)
     sg_set_f_override(100);
 
     m_segment_t seg_default = make_segment(1000, 0, 0, 0);
-    CHECK_EQ(sg_start(&seg_default), 1);
+    CHECK_EQ(start_and_settle(&seg_default), 1);
     CHECK_EQ(sg_get_base_feed_hz(), STEPGEN_DEFAULT_FEED_HZ);
     CHECK_EQ(mock_hal.tim_arr[0],
              (STEPGEN_TIMER_BASE_HZ / STEPGEN_DEFAULT_FEED_HZ) - 1U);
@@ -275,7 +289,7 @@ static void hold_stops_pulses_and_resume_continues(void)
     int remaining_after_hold = 0;
 
     setup();
-    CHECK_EQ(sg_start(&seg), 1);
+    CHECK_EQ(start_and_settle(&seg), 1);
 
     for (int i = 0; i < 10; i++)
     {
@@ -302,10 +316,15 @@ static void hold_stops_pulses_and_resume_continues(void)
 
     uint32_t delays_before_resume = mock_hal.delay_total_ms;
     CHECK_EQ(sg_resume(), 1);
-    CHECK_EQ(mock_hal.tim_running[0], 1);
     CHECK_EQ(mock_hal.gpioe_out & ENA_BIT, 0);
-    CHECK_EQ(mock_hal.delay_total_ms - delays_before_resume,
-             STEPGEN_ENABLE_SETTLE_MS + STEPGEN_DIR_SETUP_MS);
+    CHECK_EQ(mock_hal.tim_running[0], 0); /* resume is staged, not blocking */
+
+    mock_hal.tick_ms += STEPGEN_ENABLE_SETTLE_MS;
+    sg_run_idle();
+    mock_hal.tick_ms += STEPGEN_DIR_SETUP_MS;
+    sg_run_idle();
+    CHECK_EQ(mock_hal.tim_running[0], 1);
+    CHECK_EQ(mock_hal.delay_total_ms, delays_before_resume);
 
     for (int i = 0; i < remaining_after_hold; i++)
     {
@@ -323,7 +342,7 @@ static void frequency_rounds_to_nearest_period_and_has_minimum(void)
     m_segment_t seg = make_segment(6400, 0, 0, 1500);
 
     setup();
-    CHECK_EQ(sg_start(&seg), 1);
+    CHECK_EQ(start_and_settle(&seg), 1);
 
     /* round(1e6 / 1500) = 667 ticks => ARR = 666 (truncation gave ARR = 665) */
     CHECK_EQ(mock_hal.tim_arr[0], 666);
@@ -332,7 +351,7 @@ static void frequency_rounds_to_nearest_period_and_has_minimum(void)
 
     /* absurdly high feed must not collapse the period below 2 ticks (500 kHz max) */
     m_segment_t fast = make_segment(6400, 0, 0, 1500000);
-    CHECK_EQ(sg_start(&fast), 1);
+    CHECK_EQ(start_and_settle(&fast), 1);
     CHECK_EQ(mock_hal.tim_arr[0], 1);
 }
 
@@ -402,7 +421,9 @@ static void start_while_enabled_only_waits_for_dir_setup(void)
 
     /* first start: settle + dir setup, run to completion; drivers stay enabled */
     CHECK_EQ(sg_start(&first), 1);
-    mock_hal.tick_ms += STEPGEN_ENABLE_SETTLE_MS + STEPGEN_DIR_SETUP_MS;
+    mock_hal.tick_ms += STEPGEN_ENABLE_SETTLE_MS;
+    sg_run_idle();
+    mock_hal.tick_ms += STEPGEN_DIR_SETUP_MS;
     sg_run_idle();
     CHECK_EQ(mock_hal.tim_running[0], 1);
 
@@ -439,7 +460,7 @@ static void stop_aborts_motion_and_disables_drivers(void)
     m_segment_t seg = make_segment(6400, 0, 0, 1000);
 
     setup();
-    CHECK_EQ(sg_start(&seg), 1);
+    CHECK_EQ(start_and_settle(&seg), 1);
 
     for (int i = 0; i < 5; i++)
     {
