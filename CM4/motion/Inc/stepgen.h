@@ -19,6 +19,11 @@ uint8_t sg_hold(void);
 uint8_t sg_resume(void);
 
 void sg_time_tick(void);
+/*
+ * Periodic control-cycle handler (called from m_exec_run()):
+ * advances the non-blocking start sequence while busy and disables the
+ * drivers after the idle timeout when no motion is pending.
+ */
 void sg_run_idle(void);
 
 uint8_t  sg_is_busy(void);
