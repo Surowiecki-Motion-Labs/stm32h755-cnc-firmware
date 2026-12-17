@@ -10,8 +10,8 @@
 #include "axis_t.h"
 
 #include <string.h>
-#include "../../../CM4/rt_status/Inc/rt_status.h"
-#include "../Inc/app.h"
+#include "rt_status.h"
+#include "app.h"
 
 static app_t global_app;
 

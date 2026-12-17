@@ -5,8 +5,8 @@
 #include "ipc_cm4.h"
 #include "stepgen.h"
 #include "spindle.h"
-#include "../Inc/app.h"
-#include "../../rt_status/Inc/rt_status.h"
+#include "app.h"
+#include "rt_status.h"
 #include "config.h"
 
 static void app_handle_ipc_command(void)

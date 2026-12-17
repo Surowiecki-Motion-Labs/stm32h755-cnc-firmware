@@ -36,7 +36,7 @@
 #include "config_cm7.h"
 #include "usb_rx.h"
 
-#include "../../app/Inc/app.h"
+#include "app.h"
 /* USER CODE END INCLUDE */
 
 /* Private typedef -----------------------------------------------------------*/

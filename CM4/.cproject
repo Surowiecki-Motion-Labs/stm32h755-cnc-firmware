@@ -45,23 +45,20 @@
 									<listOptionValue builtIn="false" value="USE_PWR_DIRECT_SMPS_SUPPLY"/>
 								</option>
 								<option IS_BUILTIN_EMPTY="false" IS_VALUE_EMPTY="false" id="com.st.stm32cube.ide.mcu.gnu.managedbuild.tool.c.compiler.option.includepaths.918112818" name="Include paths (-I)" superClass="com.st.stm32cube.ide.mcu.gnu.managedbuild.tool.c.compiler.option.includepaths" useByScannerDiscovery="false" valueType="includePath">
-									<listOptionValue builtIn="false" value="../Core/Inc"/>
-									<listOptionValue builtIn="false" value="&quot;${workspace_loc:/cnc_controler_h755}&quot;"/>
-									<listOptionValue builtIn="false" value="&quot;${workspace_loc:/cnc_controler_h755/CM4/ipc/Inc}&quot;"/>
-									<listOptionValue builtIn="false" value="../app_rt_core/Inc"/>
-									<listOptionValue builtIn="false" value="../axis/Inc"/>
-									<listOptionValue builtIn="false" value="../status/Inc"/>
-									<listOptionValue builtIn="false" value="../ipc/Inc"/>
-									<listOptionValue builtIn="false" value="../common/Inc"/>
-									<listOptionValue builtIn="false" value="../motion/Inc"/>
-									<listOptionValue builtIn="false" value="../homing/Inc"/>
-									<listOptionValue builtIn="false" value="../safety/Inc"/>
-									<listOptionValue builtIn="false" value="../spindle/Inc"/>
-									<listOptionValue builtIn="false" value="../../Drivers/STM32H7xx_HAL_Driver/Inc"/>
-									<listOptionValue builtIn="false" value="../../Drivers/STM32H7xx_HAL_Driver/Inc/Legacy"/>
-									<listOptionValue builtIn="false" value="../../Drivers/CMSIS/Device/ST/STM32H7xx/Include"/>
-									<listOptionValue builtIn="false" value="../../Drivers/CMSIS/Include"/>
-									<listOptionValue builtIn="false" value="&quot;C:\Users\Bolo\Documents\cnc_controler_h755\cnc_controler_h755&quot;"/>
+					<listOptionValue builtIn="false" value="../Core/Inc"/>
+					<listOptionValue builtIn="false" value="../app/Inc"/>
+					<listOptionValue builtIn="false" value="../axis/Inc"/>
+					<listOptionValue builtIn="false" value="../homing/Inc"/>
+					<listOptionValue builtIn="false" value="../ipc/Inc"/>
+					<listOptionValue builtIn="false" value="../motion/Inc"/>
+					<listOptionValue builtIn="false" value="../rt_status/Inc"/>
+					<listOptionValue builtIn="false" value="../safety/Inc"/>
+					<listOptionValue builtIn="false" value="../spindle/Inc"/>
+					<listOptionValue builtIn="false" value="../.."/>
+					<listOptionValue builtIn="false" value="../../Drivers/STM32H7xx_HAL_Driver/Inc"/>
+					<listOptionValue builtIn="false" value="../../Drivers/STM32H7xx_HAL_Driver/Inc/Legacy"/>
+					<listOptionValue builtIn="false" value="../../Drivers/CMSIS/Device/ST/STM32H7xx/Include"/>
+					<listOptionValue builtIn="false" value="../../Drivers/CMSIS/Include"/>
 								</option>
 								<inputType id="com.st.stm32cube.ide.mcu.gnu.managedbuild.tool.c.compiler.input.c.1438707260" superClass="com.st.stm32cube.ide.mcu.gnu.managedbuild.tool.c.compiler.input.c"/>
 							</tool>
@@ -90,7 +87,7 @@
 					<sourceEntries>
 						<entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name="Common"/>
 						<entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name="motion"/>
-						<entry excluding="Src/status|rt_status" flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name="spindle"/>
+						<entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name="spindle"/>
 						<entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name="safety"/>
 						<entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name="axis"/>
 						<entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name="homing"/>
@@ -144,11 +141,20 @@
 									<listOptionValue builtIn="false" value="USE_PWR_DIRECT_SMPS_SUPPLY"/>
 								</option>
 								<option IS_BUILTIN_EMPTY="false" IS_VALUE_EMPTY="false" id="com.st.stm32cube.ide.mcu.gnu.managedbuild.tool.c.compiler.option.includepaths.453885084" name="Include paths (-I)" superClass="com.st.stm32cube.ide.mcu.gnu.managedbuild.tool.c.compiler.option.includepaths" useByScannerDiscovery="false" valueType="includePath">
-									<listOptionValue builtIn="false" value="../Core/Inc"/>
-									<listOptionValue builtIn="false" value="../../Drivers/STM32H7xx_HAL_Driver/Inc"/>
-									<listOptionValue builtIn="false" value="../../Drivers/STM32H7xx_HAL_Driver/Inc/Legacy"/>
-									<listOptionValue builtIn="false" value="../../Drivers/CMSIS/Device/ST/STM32H7xx/Include"/>
-									<listOptionValue builtIn="false" value="../../Drivers/CMSIS/Include"/>
+					<listOptionValue builtIn="false" value="../Core/Inc"/>
+					<listOptionValue builtIn="false" value="../app/Inc"/>
+					<listOptionValue builtIn="false" value="../axis/Inc"/>
+					<listOptionValue builtIn="false" value="../homing/Inc"/>
+					<listOptionValue builtIn="false" value="../ipc/Inc"/>
+					<listOptionValue builtIn="false" value="../motion/Inc"/>
+					<listOptionValue builtIn="false" value="../rt_status/Inc"/>
+					<listOptionValue builtIn="false" value="../safety/Inc"/>
+					<listOptionValue builtIn="false" value="../spindle/Inc"/>
+					<listOptionValue builtIn="false" value="../.."/>
+					<listOptionValue builtIn="false" value="../../Drivers/STM32H7xx_HAL_Driver/Inc"/>
+					<listOptionValue builtIn="false" value="../../Drivers/STM32H7xx_HAL_Driver/Inc/Legacy"/>
+					<listOptionValue builtIn="false" value="../../Drivers/CMSIS/Device/ST/STM32H7xx/Include"/>
+					<listOptionValue builtIn="false" value="../../Drivers/CMSIS/Include"/>
 								</option>
 								<inputType id="com.st.stm32cube.ide.mcu.gnu.managedbuild.tool.c.compiler.input.c.1194073454" superClass="com.st.stm32cube.ide.mcu.gnu.managedbuild.tool.c.compiler.input.c"/>
 							</tool>
@@ -177,7 +183,7 @@
 					<sourceEntries>
 						<entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name="Common"/>
 						<entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name="motion"/>
-						<entry excluding="Src/status|rt_status" flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name="spindle"/>
+						<entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name="spindle"/>
 						<entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name="safety"/>
 						<entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name="axis"/>
 						<entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name="homing"/>

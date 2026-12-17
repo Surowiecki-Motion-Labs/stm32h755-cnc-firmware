@@ -24,7 +24,7 @@
 /* USER CODE BEGIN Includes */
 #include "stm32h7xx.h"
 
-#include "../../app/Inc/app.h"
+#include "app.h"
 #include "config_cm4.h"
 /* USER CODE END Includes */
 
