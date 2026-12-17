@@ -17,11 +17,19 @@ typedef struct
     volatile uint32_t cmd_id;      /* sequence number set by CM7 before cmd_pending = 1 */
     volatile uint32_t ack_id;      /* cmd_id acknowledged by CM4 */
     volatile uint32_t ack_result;  /* ipc_ack_result_t */
+    volatile uint32_t status_seq;  /* seqlock: even = stable, odd = update in progress */
     ipc_command_t com;
 
     rt_status_t status;
 
 } ipc_mailbox_t;
+
+#if defined(IPC_MAILBOX_HOST_TEST)
+#define IPC_MEM_BARRIER() ((void)0)
+#else
+#include "stm32h7xx.h"
+#define IPC_MEM_BARRIER() __DMB()
+#endif
 
 #if defined(IPC_MAILBOX_HOST_TEST)
 extern ipc_mailbox_t g_ipc_mailbox_host;

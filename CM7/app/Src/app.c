@@ -47,14 +47,17 @@ static app_proc_res_t app_process_line_with_state(const char *line, m_state_t *s
         return app_make_err(APP_RES_BUILD_ERR, APP_ERR_NULL);
     }
 
-    const rt_status_t *st = ipc_cm7_get_status();
-
-    if (st != 0 && state == &global_app.cm7_state)
+    if (state == &global_app.cm7_state)
     {
-        m_state_set_pos(state,
-                        st->position_um[AXIS_X],
-                        st->position_um[AXIS_Y],
-                        st->position_um[AXIS_Z]);
+        rt_status_t snapshot;
+
+        if (ipc_cm7_read_status(&snapshot))
+        {
+            m_state_set_pos(state,
+                            snapshot.position_um[AXIS_X],
+                            snapshot.position_um[AXIS_Y],
+                            snapshot.position_um[AXIS_Z]);
+        }
     }
 
     memset(&global_app.parsed_cmd, 0, sizeof(global_app.parsed_cmd));
@@ -175,18 +178,19 @@ app_proc_res_t app_run_program(void)
         m_state_init(&global_app.cm7_state);
         m_state_init(&global_app.add_state);
 
-        const rt_status_t *st = ipc_cm7_get_status();
-        if (st != 0)
+        rt_status_t snapshot;
+
+        if (ipc_cm7_read_status(&snapshot))
         {
             m_state_set_pos(&global_app.cm7_state,
-                            st->position_um[AXIS_X],
-                            st->position_um[AXIS_Y],
-                            st->position_um[AXIS_Z]);
+                            snapshot.position_um[AXIS_X],
+                            snapshot.position_um[AXIS_Y],
+                            snapshot.position_um[AXIS_Z]);
 
             m_state_set_pos(&global_app.add_state,
-                            st->position_um[AXIS_X],
-                            st->position_um[AXIS_Y],
-                            st->position_um[AXIS_Z]);
+                            snapshot.position_um[AXIS_X],
+                            snapshot.position_um[AXIS_Y],
+                            snapshot.position_um[AXIS_Z]);
         }
 
         app_clear_wait();
@@ -333,15 +337,15 @@ void app_run(void)
 {
     const char *line;
     app_proc_res_t res;
-    const rt_status_t *st;
+    rt_status_t snapshot;
+    const rt_status_t *st = &snapshot;
 
     if (pm_get_state() != APP_PM_RUNNING)
     {
         return;
     }
 
-    st = ipc_cm7_get_status();
-    if (st == 0)
+    if (!ipc_cm7_read_status(&snapshot))
     {
         return;
     }

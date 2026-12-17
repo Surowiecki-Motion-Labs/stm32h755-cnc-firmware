@@ -22,6 +22,7 @@ uint8_t ipc_cm4_pop_command(ipc_command_t *com, uint32_t *out_cmd_id)
 
     copy = g_ipc_mailbox.com;
     id = g_ipc_mailbox.cmd_id;
+    IPC_MEM_BARRIER();
 
     /* release the mailbox before handing the copy to the caller */
     g_ipc_mailbox.com.type = IPC_CMD_NONE;
@@ -40,13 +41,21 @@ uint8_t ipc_cm4_pop_command(ipc_command_t *com, uint32_t *out_cmd_id)
 void ipc_cm4_ack_command(uint32_t cmd_id, uint8_t accepted)
 {
     g_ipc_mailbox.ack_result = accepted ? (uint32_t)IPC_ACK_OK : (uint32_t)IPC_ACK_REJECTED;
+    IPC_MEM_BARRIER();
     g_ipc_mailbox.ack_id = cmd_id;
 }
 
 void ipc_cm4_push_status(const rt_status_t *status)
 {
+    uint32_t seq;
+
     if (status == 0)
         return;
+
+    /* seqlock: odd sequence marks an update in progress for CM7 readers */
+    seq = g_ipc_mailbox.status_seq;
+    g_ipc_mailbox.status_seq = seq + 1U;
+    IPC_MEM_BARRIER();
 
     for (int i = 0; i < AXIS_COUNT; i++)
     {
@@ -75,4 +84,7 @@ void ipc_cm4_push_status(const rt_status_t *status)
     g_ipc_mailbox.status.busy = status->busy;
     g_ipc_mailbox.status.alarm = status->alarm;
     g_ipc_mailbox.status.estop = status->estop;
+
+    IPC_MEM_BARRIER();
+    g_ipc_mailbox.status_seq = seq + 2U; /* even: snapshot is stable again */
 }

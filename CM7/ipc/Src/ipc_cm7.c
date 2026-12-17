@@ -14,6 +14,7 @@ void ipc_cm7_init(void)
     g_ipc_mailbox.cmd_id = 0;
     g_ipc_mailbox.ack_id = 0;
     g_ipc_mailbox.ack_result = IPC_ACK_OK;
+    g_ipc_mailbox.status_seq = 0;
 
     g_ipc_mailbox.com = ipc_command_t_default();
 
@@ -72,6 +73,7 @@ uint8_t ipc_cm7_send_command(const ipc_command_t *com)
 
     g_ipc_mailbox.com = *com;
     g_ipc_mailbox.cmd_id = id;
+    IPC_MEM_BARRIER();
     g_ipc_mailbox.cmd_pending = 1;
 
     logger_printf("[CM7][ipc_cm7_send_command] type=%u id=%lu pending=1\r\n",
@@ -106,7 +108,36 @@ uint8_t ipc_cm7_poll_ack(uint32_t cmd_id, uint8_t *accepted)
     return 1U;
 }
 
-const rt_status_t* ipc_cm7_get_status(void)
+uint8_t ipc_cm7_read_status(rt_status_t *out)
 {
-    return (const rt_status_t*)&g_ipc_mailbox.status;
+    uint32_t seq_before;
+    uint32_t seq_after;
+
+    if (out == 0)
+    {
+        return 0U;
+    }
+
+    for (int attempt = 0; attempt < 4; attempt++)
+    {
+        seq_before = g_ipc_mailbox.status_seq;
+        IPC_MEM_BARRIER();
+
+        if ((seq_before & 1U) != 0U)
+        {
+            continue; /* CM4 is updating the status right now */
+        }
+
+        *out = *(const rt_status_t *)&g_ipc_mailbox.status;
+
+        IPC_MEM_BARRIER();
+        seq_after = g_ipc_mailbox.status_seq;
+
+        if (seq_before == seq_after)
+        {
+            return 1U;
+        }
+    }
+
+    return 0U;
 }
