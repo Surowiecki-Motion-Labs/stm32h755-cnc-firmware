@@ -113,7 +113,10 @@ static void state_transitions_are_guarded(void)
     CHECK_EQ(pm_run().res, APP_RES_STATE_ERR);
     CHECK_EQ(pm_pause().res, APP_RES_STATE_ERR);
     CHECK_EQ(pm_resume().res, APP_RES_STATE_ERR);
-    CHECK_EQ(pm_stop().res, APP_RES_STATE_ERR);
+
+    /* STOP is always allowed, even when idle */
+    CHECK_EQ(pm_stop().res, APP_RES_OK);
+    CHECK_EQ(pm_get_state(), APP_PM_IDLE);
 
     CHECK_EQ(pm_add_line("G0 X0;", validator_ok).res, APP_RES_OK);
     CHECK_EQ(pm_run().res, APP_RES_OK);
@@ -165,9 +168,69 @@ static void error_state_requires_clear(void)
     CHECK_EQ(pm_run().res, APP_RES_STATE_ERR);
     CHECK_EQ(pm_pause().res, APP_RES_STATE_ERR);
     CHECK_EQ(pm_resume().res, APP_RES_STATE_ERR);
-    CHECK_EQ(pm_stop().res, APP_RES_STATE_ERR);
 
+    /* issue #9: ERROR can be left with CLEAR ... */
     CHECK_EQ(pm_clear().res, APP_RES_OK);
+    CHECK_EQ(pm_get_state(), APP_PM_IDLE);
+    CHECK_EQ(pm_get_count(), 0);
+}
+
+static void error_state_is_left_by_stop_and_rejects_add(void)
+{
+    pm_init();
+
+    CHECK_EQ(pm_add_line("line1;", validator_ok).res, APP_RES_OK);
+    CHECK_EQ(pm_add_line("line2;", validator_ok).res, APP_RES_OK);
+    CHECK_EQ(pm_run().res, APP_RES_OK);
+    pm_set_error();
+    CHECK_EQ(pm_get_state(), APP_PM_ERROR);
+
+    /* new lines cannot be appended while the program is in ERROR */
+    app_proc_res_t add_res = pm_add_line("line3;", validator_ok);
+    CHECK_EQ(add_res.res, APP_RES_STATE_ERR);
+    CHECK_EQ(add_res.err, APP_ERR_STATE);
+    CHECK_EQ(pm_get_count(), 2);
+
+    /* ... but STOP aborts the failed program and returns to IDLE */
+    CHECK_EQ(pm_stop().res, APP_RES_OK);
+    CHECK_EQ(pm_get_state(), APP_PM_IDLE);
+    CHECK_EQ(pm_get_count(), 0);
+    CHECK_EQ(pm_get_index(), 0);
+
+    /* and the manager is usable again */
+    CHECK_EQ(pm_add_line("fresh;", validator_ok).res, APP_RES_OK);
+    CHECK_EQ(pm_run().res, APP_RES_OK);
+    CHECK(strcmp(pm_get_current_line(), "fresh;") == 0);
+}
+
+static void stop_is_allowed_in_every_state(void)
+{
+    pm_init();
+
+    /* IDLE: reset even when empty */
+    CHECK_EQ(pm_stop().res, APP_RES_OK);
+    CHECK_EQ(pm_get_state(), APP_PM_IDLE);
+
+    /* IDLE with buffered lines: STOP clears the buffer */
+    CHECK_EQ(pm_add_line("line1;", validator_ok).res, APP_RES_OK);
+    CHECK_EQ(pm_add_line("line2;", validator_ok).res, APP_RES_OK);
+    CHECK_EQ(pm_stop().res, APP_RES_OK);
+    CHECK_EQ(pm_get_state(), APP_PM_IDLE);
+    CHECK_EQ(pm_get_count(), 0);
+    CHECK_EQ(pm_get_index(), 0);
+
+    /* RUNNING */
+    CHECK_EQ(pm_add_line("line1;", validator_ok).res, APP_RES_OK);
+    CHECK_EQ(pm_run().res, APP_RES_OK);
+    CHECK_EQ(pm_stop().res, APP_RES_OK);
+    CHECK_EQ(pm_get_state(), APP_PM_IDLE);
+    CHECK_EQ(pm_get_count(), 0);
+
+    /* PAUSED */
+    CHECK_EQ(pm_add_line("line1;", validator_ok).res, APP_RES_OK);
+    CHECK_EQ(pm_run().res, APP_RES_OK);
+    CHECK_EQ(pm_pause().res, APP_RES_OK);
+    CHECK_EQ(pm_stop().res, APP_RES_OK);
     CHECK_EQ(pm_get_state(), APP_PM_IDLE);
     CHECK_EQ(pm_get_count(), 0);
 }
@@ -232,6 +295,8 @@ int main(void)
     RUN_TEST(state_transitions_are_guarded);
     RUN_TEST(pause_resume_and_stop_keep_state_consistent);
     RUN_TEST(error_state_requires_clear);
+    RUN_TEST(error_state_is_left_by_stop_and_rejects_add);
+    RUN_TEST(stop_is_allowed_in_every_state);
     RUN_TEST(ring_buffer_wraps_around);
     RUN_TEST(lines_can_be_appended_while_running);
 
