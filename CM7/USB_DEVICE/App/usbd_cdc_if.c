@@ -443,13 +443,15 @@ static void process_received_line(const char *line)
 
     if (strcmp(line, "RTSTATUS;") == 0)
     {
-        const rt_status_t *rt = ipc_cm7_get_status();
+        rt_status_t rt_snapshot;
 
-        if (rt == 0)
+        if (!ipc_cm7_read_status(&rt_snapshot))
         {
             usb_send_text("ERR:RTSTATUS\r\n");
             return;
         }
+
+        const rt_status_t *rt = &rt_snapshot;
 
         snprintf(tx_buf, sizeof(tx_buf),
                  "RTSTATUS:"
