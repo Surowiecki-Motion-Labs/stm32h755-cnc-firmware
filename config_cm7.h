@@ -8,8 +8,6 @@
 
 #define USB_RX_LINE_BUF_SIZE        128U
 #define USB_TX_LINE_BUF_SIZE        512U
-#define USB_TX_RETRY_COUNT          50U
-#define USB_TX_RETRY_DELAY_LOOPS    20000U
 
 #define LOGGER_BUF_SIZE         4096U
 #define LOGGER_TEMP_SIZE        192U

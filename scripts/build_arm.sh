@@ -83,6 +83,7 @@ CM7_SRCS=(
   CM7/USB_DEVICE/App/usbd_cdc_if.c
   CM7/USB_DEVICE/App/usbd_desc.c
   CM7/USB_DEVICE/App/usb_rx.c
+  CM7/USB_DEVICE/App/usb_tx.c
   CM7/USB_DEVICE/Target/usbd_conf.c
 )
 

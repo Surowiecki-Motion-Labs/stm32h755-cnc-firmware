@@ -35,6 +35,7 @@
 #include "config.h"
 #include "config_cm7.h"
 #include "usb_rx.h"
+#include "usb_tx.h"
 #include "version.h"
 
 #include "app.h"
@@ -111,6 +112,10 @@ uint8_t UserRxBufferFS[APP_RX_DATA_SIZE];
 uint8_t UserTxBufferFS[APP_TX_DATA_SIZE];
 
 /* USER CODE BEGIN PRIVATE_VARIABLES */
+/* Staging buffer owned by the USB IN transfer started from usb_tx_pump().
+   It must stay untouched while the CDC endpoint is busy (TxState != 0). */
+static uint8_t usb_tx_stage[APP_TX_DATA_SIZE];
+static uint16_t usb_tx_stage_len = 0U;
 
 /* USER CODE END PRIVATE_VARIABLES */
 
@@ -145,36 +150,76 @@ static int8_t CDC_Receive_FS(uint8_t* pbuf, uint32_t *Len);
 static int8_t CDC_TransmitCplt_FS(uint8_t *pbuf, uint32_t *Len, uint8_t epnum);
 
 /* USER CODE BEGIN PRIVATE_FUNCTIONS_DECLARATION */
+static void usb_tx_pump(void);
 static void usb_send_text(const char *text);
 static void process_received_line(const char *line);
 static uint8_t starts_with(const char *text, const char *prefix);
 
+/*
+ * Non-blocking TX (issue #32): response text is copied into usb_tx and the
+ * pump hands it to the CDC IN endpoint whenever the endpoint is free.
+ * If the ring is full the remainder is dropped instead of stalling the loop.
+ */
 static void usb_send_text(const char *text)
 {
-    uint8_t ret;
-    uint32_t tries = 0;
+    uint16_t len;
 
     if (text == NULL)
     {
         return;
     }
 
-    do
+    len = (uint16_t)strlen(text);
+
+    while (len > 0U)
     {
-        ret = CDC_Transmit_FS((uint8_t*)text, (uint16_t)strlen(text));
-        if (ret == USBD_OK)
+        const uint16_t written = usb_tx_write(text, len);
+
+        if (written == 0U)
+        {
+            break; /* ring full: drop remainder, never busy-wait */
+        }
+
+        text += written;
+        len = (uint16_t)(len - written);
+    }
+}
+
+/* Main-loop pump: starts a new IN transfer only when the endpoint is idle. */
+static void usb_tx_pump(void)
+{
+    USBD_CDC_HandleTypeDef *hcdc;
+
+    if (usb_tx_stage_len == 0U && usb_tx_is_empty())
+    {
+        return;
+    }
+
+    if (hUsbDeviceFS.pClassData == NULL)
+    {
+        return;
+    }
+
+    hcdc = (USBD_CDC_HandleTypeDef *)hUsbDeviceFS.pClassData;
+    if (hcdc->TxState != 0U)
+    {
+        return; /* previous transfer still in flight: keep staging buffer intact */
+    }
+
+    if (usb_tx_stage_len == 0U)
+    {
+        usb_tx_stage_len = usb_tx_read(usb_tx_stage, (uint16_t)sizeof(usb_tx_stage));
+        if (usb_tx_stage_len == 0U)
         {
             return;
         }
-
-        for (volatile uint32_t d = 0; d < USB_TX_RETRY_DELAY_LOOPS; d++)
-        {
-            __NOP();
-        }
-
-        tries++;
     }
-    while (ret == USBD_BUSY && tries < USB_TX_RETRY_COUNT);
+
+    if (CDC_Transmit_FS(usb_tx_stage, usb_tx_stage_len) == USBD_OK)
+    {
+        usb_tx_stage_len = 0U;
+    }
+    /* USBD_BUSY: keep the staged chunk and retry on the next poll */
 }
 
 static void process_received_line(const char *line)
@@ -546,7 +591,11 @@ void usb_cdc_poll(void)
         {
             process_received_line(line);
         }
+
+        usb_tx_pump();
     }
+
+    usb_tx_pump();
 }
 
 static uint8_t starts_with(const char *text, const char *prefix)
@@ -593,6 +642,8 @@ static int8_t CDC_Init_FS(void)
 {
   /* USER CODE BEGIN 3 */
   usb_rx_init();
+  usb_tx_init();
+  usb_tx_stage_len = 0U;
   USBD_CDC_SetTxBuffer(&hUsbDeviceFS, UserTxBufferFS, 0);
   USBD_CDC_SetRxBuffer(&hUsbDeviceFS, UserRxBufferFS);
   return (USBD_OK);
