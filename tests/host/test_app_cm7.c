@@ -62,7 +62,7 @@ static void program_with_motion_line_runs_to_completion(void)
     CHECK_EQ(app_get_program_state(), APP_PM_RUNNING);
     CHECK_EQ(app_get_program_count(), 1);
 
-    ipc_cm4_ack_command(id, 1);
+    ipc_cm4_ack_command(id, IPC_ACK_OK);
     g_ipc_mailbox.status.busy = 1;
     app_run(); /* sees ACK, waits for busy edge 1 -> 0 */
     CHECK_EQ(app_get_program_state(), APP_PM_RUNNING);
@@ -82,7 +82,7 @@ static void motion_waits_for_busy_to_be_visible(void)
     CHECK_EQ(app_run_program().res, APP_RES_OK);
 
     app_run();
-    cm4_ack_next(1);
+    cm4_ack_next(IPC_ACK_OK);
 
     /* ACK received but CM4 has not reported busy yet -> keep waiting */
     g_ipc_mailbox.status.busy = 0;
@@ -114,7 +114,7 @@ static void homing_command_completes_after_busy_cycle(void)
     app_run();
     CHECK_EQ(pop_command(&com, &id), 1);
     CHECK_EQ(com.type, IPC_CMD_HOME);
-    ipc_cm4_ack_command(id, 1);
+    ipc_cm4_ack_command(id, IPC_ACK_OK);
 
     g_ipc_mailbox.status.busy = 1;
     app_run();
@@ -134,7 +134,7 @@ static void rejected_segment_sets_program_error(void)
     CHECK_EQ(app_run_program().res, APP_RES_OK);
 
     app_run(); /* sends START_SEGMENT */
-    cm4_ack_next(0); /* CM4 rejects (busy/alarm/zero move) */
+    cm4_ack_next(IPC_ACK_REJECTED); /* CM4 rejects (busy/alarm/zero move) */
 
     app_run();
 
@@ -163,7 +163,7 @@ static void consecutive_ipc_commands_wait_for_each_ack(void)
     CHECK_EQ(g_ipc_mailbox.cmd_pending, 0);
     CHECK_EQ(app_get_program_index(), 0);
 
-    ipc_cm4_ack_command(id, 1);
+    ipc_cm4_ack_command(id, IPC_ACK_OK);
     app_run(); /* ACK OK, not motion -> advances */
     CHECK_EQ(app_get_program_index(), 1);
     CHECK_EQ(app_get_program_count(), 1);
@@ -173,7 +173,7 @@ static void consecutive_ipc_commands_wait_for_each_ack(void)
     CHECK_EQ(com.type, IPC_CMD_SPINDLE_STOP);
     CHECK_EQ(app_get_program_index(), 1);
 
-    ipc_cm4_ack_command(id, 1);
+    ipc_cm4_ack_command(id, IPC_ACK_OK);
     app_run();
     CHECK_EQ(app_get_program_state(), APP_PM_IDLE);
     CHECK_EQ(app_get_program_index(), 2);
@@ -220,7 +220,7 @@ static void manual_command_during_pending_ipc_is_reported(void)
 
     /* program state is intact and completes normally */
     CHECK_EQ(pop_command(&com, &id), 1);
-    ipc_cm4_ack_command(id, 1);
+    ipc_cm4_ack_command(id, IPC_ACK_OK);
     g_ipc_mailbox.status.busy = 1;
     app_run();
     g_ipc_mailbox.status.busy = 0;
@@ -242,7 +242,7 @@ static void stop_in_idle_returns_ok_and_resets(void)
     uint32_t id = 0;
     CHECK_EQ(pop_command(&com, &id), 1);
     CHECK_EQ(com.type, IPC_CMD_STOP);
-    ipc_cm4_ack_command(id, 1);
+    ipc_cm4_ack_command(id, IPC_ACK_OK);
 
     /* buffered lines are discarded by STOP */
     CHECK_EQ(app_add_line("G0 X1;").res, APP_RES_OK);
@@ -260,7 +260,7 @@ static void program_error_is_recovered_by_stop(void)
     CHECK_EQ(app_run_program().res, APP_RES_OK);
 
     app_run();          /* sends START_SEGMENT */
-    cm4_ack_next(0);    /* CM4 rejects */
+    cm4_ack_next(IPC_ACK_REJECTED);    /* CM4 rejects */
     app_run();          /* -> PM ERROR */
     CHECK_EQ(app_get_program_state(), APP_PM_ERROR);
 
@@ -277,7 +277,7 @@ static void program_error_is_recovered_by_stop(void)
     uint32_t id = 0;
     CHECK_EQ(pop_command(&com, &id), 1);
     CHECK_EQ(com.type, IPC_CMD_STOP);
-    ipc_cm4_ack_command(id, 1);
+    ipc_cm4_ack_command(id, IPC_ACK_OK);
 
     /* engine works again after recovery */
     CHECK_EQ(app_add_line("G0 X10;").res, APP_RES_OK);
@@ -285,6 +285,159 @@ static void program_error_is_recovered_by_stop(void)
     app_run();
     CHECK_EQ(pop_command(&com, &id), 1);
     CHECK_EQ(com.type, IPC_CMD_START_SEGMENT);
+}
+
+/*
+ * Issue #29: pipelined segment execution. Non-final motion lines advance right
+ * after CM4 accept (IPC_ACK_OK) without waiting for the busy cycle; the final
+ * buffered line still waits for the busy 1 -> 0 completion; IPC_ACK_BUSY asks
+ * CM7 to retry the same line later.
+ */
+static void pipelined_motion_lines_advance_without_waiting_for_busy(void)
+{
+    ipc_command_t com;
+    uint32_t id = 0;
+
+    setup();
+
+    CHECK_EQ(app_add_line("G91;").res, APP_RES_OK);
+    CHECK_EQ(app_add_line("G1 X100 F1000;").res, APP_RES_OK);
+    CHECK_EQ(app_add_line("G1 X100 F1000;").res, APP_RES_OK);
+    CHECK_EQ(app_add_line("G1 X100 F1000;").res, APP_RES_OK);
+    CHECK_EQ(app_run_program().res, APP_RES_OK);
+
+    app_run(); /* G91 modal line, no IPC */
+    CHECK_EQ(app_get_program_index(), 1);
+    CHECK_EQ(app_get_program_count(), 3);
+
+    /* line 1: acked OK while CM4 is busy; not the last line -> advance immediately */
+    app_run();
+    CHECK_EQ(pop_command(&com, &id), 1);
+    CHECK_EQ(com.type, IPC_CMD_START_SEGMENT);
+    CHECK_EQ(com.segment.target_steps[AXIS_X], 128);
+    ipc_cm4_ack_command(id, IPC_ACK_OK);
+    g_ipc_mailbox.status.busy = 1;
+    app_run();
+    CHECK_EQ(app_get_program_index(), 2);
+    CHECK_EQ(app_get_program_count(), 2);
+    CHECK_EQ(app_get_program_state(), APP_PM_RUNNING);
+
+    /* line 2: dispatched while CM4 is still busy (queued on CM4) */
+    app_run();
+    CHECK_EQ(pop_command(&com, &id), 1);
+    CHECK_EQ(com.type, IPC_CMD_START_SEGMENT);
+    CHECK_EQ(com.segment.target_steps[AXIS_X], 256);
+    ipc_cm4_ack_command(id, IPC_ACK_OK);
+    app_run();
+    CHECK_EQ(app_get_program_index(), 3);
+    CHECK_EQ(app_get_program_count(), 1);
+
+    /* line 3 (last buffered line): waits for the busy cycle before completing */
+    app_run();
+    CHECK_EQ(pop_command(&com, &id), 1);
+    CHECK_EQ(com.segment.target_steps[AXIS_X], 384);
+    ipc_cm4_ack_command(id, IPC_ACK_OK);
+    app_run(); /* ACK OK, last line, busy=1 -> wait for busy 0 */
+    CHECK_EQ(app_get_program_state(), APP_PM_RUNNING);
+    CHECK_EQ(app_get_program_index(), 3);
+    app_run(); /* still busy */
+    CHECK_EQ(app_get_program_state(), APP_PM_RUNNING);
+
+    g_ipc_mailbox.status.busy = 0;
+    app_run();
+    CHECK_EQ(app_get_program_state(), APP_PM_IDLE);
+    CHECK_EQ(app_get_program_count(), 0);
+    CHECK_EQ(app_get_program_index(), 4);
+}
+
+static void queue_full_ack_busy_retries_the_same_line(void)
+{
+    ipc_command_t com;
+    uint32_t id = 0;
+
+    setup();
+
+    CHECK_EQ(app_add_line("G91;").res, APP_RES_OK);
+    CHECK_EQ(app_add_line("G1 X100 F1000;").res, APP_RES_OK);
+    CHECK_EQ(app_add_line("G1 X100 F1000;").res, APP_RES_OK);
+    CHECK_EQ(app_run_program().res, APP_RES_OK);
+
+    app_run(); /* G91 */
+    app_run(); /* line 1 sent */
+    CHECK_EQ(pop_command(&com, &id), 1);
+    CHECK_EQ(com.segment.target_steps[AXIS_X], 128);
+
+    /* CM4 segment queue full -> IPC_ACK_BUSY: no error, line stays pending */
+    ipc_cm4_ack_command(id, IPC_ACK_BUSY);
+    app_run();
+    CHECK_EQ(app_get_program_state(), APP_PM_RUNNING);
+    CHECK_EQ(app_get_program_index(), 1);
+    CHECK_EQ(app_get_program_count(), 2);
+
+    /* no free slot yet: nothing is re-sent */
+    g_ipc_mailbox.status.seg_queue_free = 0;
+    app_run();
+    CHECK_EQ(g_ipc_mailbox.cmd_pending, 0);
+    CHECK_EQ(app_get_program_index(), 1);
+
+    /* slot frees up: the same line is dispatched again with the same target */
+    g_ipc_mailbox.status.seg_queue_free = 1;
+    app_run(); /* retry condition satisfied -> wait cleared */
+    CHECK_EQ(g_ipc_mailbox.cmd_pending, 0);
+    app_run(); /* line 1 dispatched again */
+    CHECK_EQ(pop_command(&com, &id), 1);
+    CHECK_EQ(com.type, IPC_CMD_START_SEGMENT);
+    CHECK_EQ(com.segment.target_steps[AXIS_X], 128);
+    ipc_cm4_ack_command(id, IPC_ACK_OK);
+    g_ipc_mailbox.status.busy = 1;
+    app_run(); /* ACK OK, not last -> advance */
+    CHECK_EQ(app_get_program_index(), 2);
+    CHECK_EQ(app_get_program_count(), 1);
+}
+
+static void spindle_command_is_retried_until_machine_is_idle(void)
+{
+    ipc_command_t com;
+    uint32_t id = 0;
+
+    setup();
+
+    CHECK_EQ(app_add_line("G1 X1000 F1000;").res, APP_RES_OK);
+    CHECK_EQ(app_add_line("M5;").res, APP_RES_OK);
+    CHECK_EQ(app_run_program().res, APP_RES_OK);
+
+    app_run(); /* line 1 (G1) sent */
+    CHECK_EQ(pop_command(&com, &id), 1);
+    CHECK_EQ(com.type, IPC_CMD_START_SEGMENT);
+    ipc_cm4_ack_command(id, IPC_ACK_OK);
+    g_ipc_mailbox.status.busy = 1;
+    app_run(); /* ACK OK, not last -> advance */
+    CHECK_EQ(app_get_program_index(), 1);
+
+    app_run(); /* M5 dispatched while the machine is still busy */
+    CHECK_EQ(pop_command(&com, &id), 1);
+    CHECK_EQ(com.type, IPC_CMD_SPINDLE_STOP);
+    /* ordering-sensitive command refused while moving -> retry when idle */
+    ipc_cm4_ack_command(id, IPC_ACK_BUSY);
+    app_run();
+    CHECK_EQ(app_get_program_state(), APP_PM_RUNNING);
+    CHECK_EQ(app_get_program_index(), 1);
+
+    /* still busy: not re-sent */
+    app_run();
+    CHECK_EQ(g_ipc_mailbox.cmd_pending, 0);
+    CHECK_EQ(app_get_program_index(), 1);
+
+    /* machine drains: M5 is dispatched again and accepted */
+    g_ipc_mailbox.status.busy = 0;
+    app_run(); /* retry condition satisfied */
+    app_run(); /* M5 dispatched again */
+    CHECK_EQ(pop_command(&com, &id), 1);
+    CHECK_EQ(com.type, IPC_CMD_SPINDLE_STOP);
+    ipc_cm4_ack_command(id, IPC_ACK_OK);
+    app_run(); /* ACK OK -> advance -> IDLE */
+    CHECK_EQ(app_get_program_state(), APP_PM_IDLE);
+    CHECK_EQ(app_get_program_index(), 2);
 }
 
 int main(void)
@@ -298,6 +451,9 @@ int main(void)
     RUN_TEST(manual_command_during_pending_ipc_is_reported);
     RUN_TEST(stop_in_idle_returns_ok_and_resets);
     RUN_TEST(program_error_is_recovered_by_stop);
+    RUN_TEST(pipelined_motion_lines_advance_without_waiting_for_busy);
+    RUN_TEST(queue_full_ack_busy_retries_the_same_line);
+    RUN_TEST(spindle_command_is_retried_until_machine_is_idle);
 
     return test_summary("app_cm7");
 }
