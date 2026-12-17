@@ -22,7 +22,8 @@ typedef enum
 typedef enum
 {
     IPC_ACK_OK = 0,
-    IPC_ACK_REJECTED = 1
+    IPC_ACK_REJECTED = 1,
+    IPC_ACK_BUSY = 2   /* command not accepted now: CM7 retries the same line later */
 } ipc_ack_result_t;
 
 

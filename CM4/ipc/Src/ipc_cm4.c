@@ -38,9 +38,9 @@ uint8_t ipc_cm4_pop_command(ipc_command_t *com, uint32_t *out_cmd_id)
     return 1;
 }
 
-void ipc_cm4_ack_command(uint32_t cmd_id, uint8_t accepted)
+void ipc_cm4_ack_command(uint32_t cmd_id, uint8_t result)
 {
-    g_ipc_mailbox.ack_result = accepted ? (uint32_t)IPC_ACK_OK : (uint32_t)IPC_ACK_REJECTED;
+    g_ipc_mailbox.ack_result = (uint32_t)result;
     IPC_MEM_BARRIER();
     g_ipc_mailbox.ack_id = cmd_id;
 }
@@ -84,6 +84,8 @@ void ipc_cm4_push_status(const rt_status_t *status)
     g_ipc_mailbox.status.busy = status->busy;
     g_ipc_mailbox.status.alarm = status->alarm;
     g_ipc_mailbox.status.estop = status->estop;
+    g_ipc_mailbox.status.seg_queue_count = status->seg_queue_count;
+    g_ipc_mailbox.status.seg_queue_free = status->seg_queue_free;
 
     IPC_MEM_BARRIER();
     g_ipc_mailbox.status_seq = seq + 2U; /* even: snapshot is stable again */

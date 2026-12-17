@@ -3,6 +3,7 @@
 #include "axis.h"
 #include "stepgen.h"
 #include "spindle.h"
+#include "motion_exec.h"
 
 static rt_status_t rt_status;
 
@@ -31,6 +32,9 @@ void rt_status_update(void)
     rt_status.spindle_effective_rpm = spindle_get_effective_rpm();
     rt_status.spindle_override_percent = spindle_get_override_percent();
     rt_status.spindle_dir_cw = spindle_get_direction_cw();
+
+    rt_status.seg_queue_count = m_exec_queue_count();
+    rt_status.seg_queue_free = m_exec_queue_free();
 
     rt_status.all_homed = axis_all_is_homed();
 }

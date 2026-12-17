@@ -17,8 +17,8 @@ void ipc_cm4_push_status(const rt_status_t *stat);
 /* Pops the pending command; *out_cmd_id receives its sequence id. */
 uint8_t ipc_cm4_pop_command(ipc_command_t *com, uint32_t *out_cmd_id);
 
-/* Acknowledges command cmd_id; accepted = 0 -> IPC_ACK_REJECTED. */
-void ipc_cm4_ack_command(uint32_t cmd_id, uint8_t accepted);
+/* Acknowledges command cmd_id with an IPC_ACK_* result code (OK / REJECTED / BUSY). */
+void ipc_cm4_ack_command(uint32_t cmd_id, uint8_t result);
 
 #ifdef __cplusplus
 }
