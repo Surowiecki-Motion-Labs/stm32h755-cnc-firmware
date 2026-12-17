@@ -234,7 +234,7 @@ static void feed_override_rescales_active_timer(void)
 
     sg_set_f_override(150);
     CHECK_EQ(sg_get_effective_feed_hz(), 1500);
-    CHECK_EQ(mock_hal.tim_arr[0], (STEPGEN_TIMER_BASE_HZ / 1500U) - 1U);
+    CHECK_EQ(mock_hal.tim_arr[0], 666); /* round(1e6 / 1500) = 667 ticks */
 
     sg_set_f_override(1); /* clamped to minimum */
     CHECK_EQ(sg_get_f_override(), FEED_OVERRIDE_MIN);
@@ -244,7 +244,7 @@ static void feed_override_rescales_active_timer(void)
     sg_set_f_override(999); /* clamped to maximum */
     CHECK_EQ(sg_get_f_override(), FEED_OVERRIDE_MAX);
     CHECK_EQ(sg_get_effective_feed_hz(), 1500);
-    CHECK_EQ(mock_hal.tim_arr[0], (STEPGEN_TIMER_BASE_HZ / 1500U) - 1U);
+    CHECK_EQ(mock_hal.tim_arr[0], 666);
 }
 
 static void override_applied_at_start_and_default_feed_used(void)
@@ -318,6 +318,35 @@ static void hold_stops_pulses_and_resume_continues(void)
     CHECK_EQ(sg_resume(), 0);
 }
 
+static void frequency_rounds_to_nearest_period_and_has_minimum(void)
+{
+    m_segment_t seg = make_segment(6400, 0, 0, 1500);
+
+    setup();
+    CHECK_EQ(sg_start(&seg), 1);
+
+    /* round(1e6 / 1500) = 667 ticks => ARR = 666 (truncation gave ARR = 665) */
+    CHECK_EQ(mock_hal.tim_arr[0], 666);
+
+    sg_stop();
+
+    /* absurdly high feed must not collapse the period below 2 ticks (500 kHz max) */
+    m_segment_t fast = make_segment(6400, 0, 0, 1500000);
+    CHECK_EQ(sg_start(&fast), 1);
+    CHECK_EQ(mock_hal.tim_arr[0], 1);
+}
+
+static void timer_config_matches_one_mhz_tick(void)
+{
+    /* TIM1/TIM2 run from 64 MHz kernel clock with PSC = 63 -> 1 MHz tick */
+    CHECK_EQ(STEPGEN_TIMER_CLOCK_HZ, 64000000UL);
+    CHECK_EQ(STEPGEN_TIMER_PRESCALER, 63U);
+    CHECK_EQ(STEPGEN_TIMER_BASE_HZ, 1000000UL);
+
+    /* 10 us pulse with a 1 MHz tick = 10 ticks -> ARR = 9 */
+    CHECK_EQ(STEP_PULSE_WIDTH_US, 10U);
+}
+
 static void stop_aborts_motion_and_disables_drivers(void)
 {
     m_segment_t seg = make_segment(6400, 0, 0, 1000);
@@ -356,6 +385,8 @@ int main(void)
     RUN_TEST(pulse_timer_controls_step_width);
     RUN_TEST(feed_override_rescales_active_timer);
     RUN_TEST(override_applied_at_start_and_default_feed_used);
+    RUN_TEST(frequency_rounds_to_nearest_period_and_has_minimum);
+    RUN_TEST(timer_config_matches_one_mhz_tick);
     RUN_TEST(hold_stops_pulses_and_resume_continues);
     RUN_TEST(stop_aborts_motion_and_disables_drivers);
 

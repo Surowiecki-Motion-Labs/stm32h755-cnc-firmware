@@ -5,6 +5,9 @@
 #include "config.h"
 #include "config_cm4.h"
 
+_Static_assert(STEPGEN_TIMER_BASE_HZ == 1000000UL,
+               "stepgen timing assumes a 1 MHz timer tick (see config_cm4.h)");
+
 extern TIM_HandleTypeDef htim1;
 extern TIM_HandleTypeDef htim2;
 
@@ -229,21 +232,23 @@ static void stepgen_hw_step_low_mask(uint8_t mask)
 
 static void stepgen_hw_set_frequency(uint32_t freq_hz)
 {
-    uint32_t arr;
+    uint32_t period_ticks;
 
     if (freq_hz == 0U)
     {
         freq_hz = STEPGEN_DEFAULT_FEED_HZ;
     }
 
-    arr = STEPGEN_TIMER_BASE_HZ / freq_hz;
+    /* period = ARR + 1 ticks; round to the nearest tick ... */
+    period_ticks = (STEPGEN_TIMER_BASE_HZ + (freq_hz / 2U)) / freq_hz;
 
-    if (arr == 0U)
+    /* ... and never go below 2 ticks (500 kHz max with a 1 MHz tick). */
+    if (period_ticks < 2U)
     {
-        arr = 1U;
+        period_ticks = 2U;
     }
 
-    __HAL_TIM_SET_AUTORELOAD(&htim1, arr - 1U);
+    __HAL_TIM_SET_AUTORELOAD(&htim1, period_ticks - 1U);
     __HAL_TIM_SET_COUNTER(&htim1, 0U);
 }
 
