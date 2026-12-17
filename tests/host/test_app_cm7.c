@@ -229,6 +229,64 @@ static void manual_command_during_pending_ipc_is_reported(void)
     CHECK_EQ(app_get_program_index(), 1);
 }
 
+static void stop_in_idle_returns_ok_and_resets(void)
+{
+    setup();
+
+    /* issue #9: STOP in IDLE is allowed (idempotent) and still reaches CM4 */
+    app_proc_res_t res = app_stop_program();
+    CHECK_EQ(res.res, APP_RES_OK);
+    CHECK_EQ(app_get_program_state(), APP_PM_IDLE);
+
+    ipc_command_t com;
+    uint32_t id = 0;
+    CHECK_EQ(pop_command(&com, &id), 1);
+    CHECK_EQ(com.type, IPC_CMD_STOP);
+    ipc_cm4_ack_command(id, 1);
+
+    /* buffered lines are discarded by STOP */
+    CHECK_EQ(app_add_line("G0 X1;").res, APP_RES_OK);
+    CHECK_EQ(app_get_program_count(), 1);
+    CHECK_EQ(app_stop_program().res, APP_RES_OK);
+    CHECK_EQ(app_get_program_count(), 0);
+    CHECK_EQ(app_run_program().res, APP_RES_STATE_ERR);
+}
+
+static void program_error_is_recovered_by_stop(void)
+{
+    setup();
+
+    CHECK_EQ(app_add_line("G1 X1000 F1000;").res, APP_RES_OK);
+    CHECK_EQ(app_run_program().res, APP_RES_OK);
+
+    app_run();          /* sends START_SEGMENT */
+    cm4_ack_next(0);    /* CM4 rejects */
+    app_run();          /* -> PM ERROR */
+    CHECK_EQ(app_get_program_state(), APP_PM_ERROR);
+
+    app_proc_res_t add_res = app_add_line("G0 X1;");
+    CHECK_EQ(add_res.res, APP_RES_STATE_ERR);
+    CHECK_EQ(add_res.err, APP_ERR_STATE);
+
+    CHECK_EQ(app_stop_program().res, APP_RES_OK);
+    CHECK_EQ(app_get_program_state(), APP_PM_IDLE);
+    CHECK_EQ(app_get_program_count(), 0);
+
+    /* STOP was sent to CM4 */
+    ipc_command_t com;
+    uint32_t id = 0;
+    CHECK_EQ(pop_command(&com, &id), 1);
+    CHECK_EQ(com.type, IPC_CMD_STOP);
+    ipc_cm4_ack_command(id, 1);
+
+    /* engine works again after recovery */
+    CHECK_EQ(app_add_line("G0 X10;").res, APP_RES_OK);
+    CHECK_EQ(app_run_program().res, APP_RES_OK);
+    app_run();
+    CHECK_EQ(pop_command(&com, &id), 1);
+    CHECK_EQ(com.type, IPC_CMD_START_SEGMENT);
+}
+
 int main(void)
 {
     RUN_TEST(program_with_motion_line_runs_to_completion);
@@ -238,6 +296,8 @@ int main(void)
     RUN_TEST(consecutive_ipc_commands_wait_for_each_ack);
     RUN_TEST(modal_lines_advance_without_ipc);
     RUN_TEST(manual_command_during_pending_ipc_is_reported);
+    RUN_TEST(stop_in_idle_returns_ok_and_resets);
+    RUN_TEST(program_error_is_recovered_by_stop);
 
     return test_summary("app_cm7");
 }
