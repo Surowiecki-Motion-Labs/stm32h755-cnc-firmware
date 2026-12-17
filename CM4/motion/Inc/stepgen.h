@@ -13,6 +13,15 @@ void sg_init(void);
 
 uint8_t sg_start( const m_segment_t  *segment);
 
+/* Planned start (issue #31): entry/exit junction speeds and cruise max speed. */
+uint8_t sg_start_planned(const m_segment_t *segment,
+                         uint32_t entry_speed_hz,
+                         uint32_t max_speed_hz,
+                         uint32_t exit_speed_hz);
+
+/* Update the exit speed target of the active segment (lookahead replanning). */
+void sg_set_exit_speed(uint32_t exit_speed_hz);
+
 void sg_stop(void);
 
 uint8_t sg_hold(void);
@@ -33,6 +42,10 @@ void sg_set_f_override(uint16_t percent);
 uint16_t sg_get_f_override(void);
 uint32_t sg_get_base_feed_hz(void);
 uint32_t sg_get_effective_feed_hz ( void);
+
+/* Current ramp speed (steps/s) and the boundary exit speed of the last segment. */
+uint32_t sg_get_current_speed_hz(void);
+uint32_t sg_get_last_exit_speed_hz(void);
 
 #ifdef __cplusplus
 }

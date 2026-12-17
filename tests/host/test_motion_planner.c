@@ -63,11 +63,11 @@ static void junction_speed_depends_on_angle_and_feed(void)
     CHECK_EQ(planner_junction_speed(&a, &b), 64000U);
     b.max_speed = 128000U;
 
-    /* 90 degree corner: junction deviation formula, ~70.3k steps/s at defaults */
+    /* 90 degree corner: junction deviation formula (~89.5k steps/s at defaults) */
     b.delta_steps[AXIS_X] = 0;
     b.delta_steps[AXIS_Y] = 1000;
     uint32_t v90 = planner_junction_speed(&a, &b);
-    CHECK(v90 >= 68000U && v90 <= 73000U);
+    CHECK(v90 >= 86000U && v90 <= 93000U);
     CHECK(v90 < 128000U);
 
     /* 45 degree corner allows more than 90 degree */

@@ -120,6 +120,7 @@ CM4_SRCS=(
   CM4/homing/Src/homing.c
   CM4/ipc/Src/ipc_cm4.c
   CM4/motion/Src/motion_exec.c
+  CM4/motion/Src/motion_planner.c
   CM4/motion/Src/stepgen.c
   CM4/rt_status/Src/rt_status.c
   CM4/safety/Src/safety.c
