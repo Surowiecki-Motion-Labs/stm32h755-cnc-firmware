@@ -70,6 +70,7 @@ STOP;
 CLEAR;
 STATUS;
 RTSTATUS;
+VER;
 FOVR:100;
 SOVR:100;
 ```
@@ -78,7 +79,9 @@ SOVR:100;
 `ADD` stores a line in the program buffer.
 `RUN` starts buffered program execution.
 `STATUS` returns program buffer state.
-`RTSTATUS` returns real-time machine state.
+`RTSTATUS` returns real-time machine state including the firmware version (`VER=1.1.0`).
+`VER;` returns `VER:<version>`.
+See [CHANGELOG.md](CHANGELOG.md) for the release history.
 
 ## Motion Generation
 
