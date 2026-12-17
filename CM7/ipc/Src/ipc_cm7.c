@@ -2,17 +2,23 @@
 #include "ipc_mailbox.h"
 #include "logger.h"
 
+static uint32_t next_cmd_id = 0U;
+static uint32_t last_cmd_id = 0U;
+
 void ipc_cm7_init(void)
 {
-    g_ipc_mailbox.cmd_pending = 0;
+    next_cmd_id = 0U;
+    last_cmd_id = 0U;
 
-    g_ipc_mailbox.com.type = IPC_CMD_NONE;
-    g_ipc_mailbox.com.segment.feed = 0;
+    g_ipc_mailbox.cmd_pending = 0;
+    g_ipc_mailbox.cmd_id = 0;
+    g_ipc_mailbox.ack_id = 0;
+    g_ipc_mailbox.ack_result = IPC_ACK_OK;
+
+    g_ipc_mailbox.com = ipc_command_t_default();
 
     for (int i = 0; i < AXIS_COUNT; i++)
     {
-        g_ipc_mailbox.com.segment.target_steps[i] = 0;
-
         g_ipc_mailbox.status.position_steps[i] = 0;
         g_ipc_mailbox.status.target_steps[i] = 0;
         g_ipc_mailbox.status.remaining_steps[i] = 0;
@@ -26,11 +32,12 @@ void ipc_cm7_init(void)
 
     g_ipc_mailbox.status.base_feed = 0;
     g_ipc_mailbox.status.effective_feed = 0;
-    g_ipc_mailbox.status.feed_override_percent = 100;
+    g_ipc_mailbox.status.feed_override_percent = FEED_OVERRIDE_DEFAULT;
 
     g_ipc_mailbox.status.spindle_on = 0;
     g_ipc_mailbox.status.spindle_base_rpm = 0;
     g_ipc_mailbox.status.spindle_effective_rpm = 0;
+    g_ipc_mailbox.status.spindle_override_percent = SPINDLE_OVERRIDE_DEFAULT;
     g_ipc_mailbox.status.spindle_dir_cw = 1;
 
     g_ipc_mailbox.status.all_homed = 0;
@@ -41,6 +48,8 @@ void ipc_cm7_init(void)
 
 uint8_t ipc_cm7_send_command(const ipc_command_t *com)
 {
+    uint32_t id;
+
     if (com == 0)
     {
         logger_printf("[CM7][ipc_cm7_send_command] null command\r\n");
@@ -53,13 +62,48 @@ uint8_t ipc_cm7_send_command(const ipc_command_t *com)
         return 0;
     }
 
+    id = next_cmd_id + 1U;
+    if (id == 0U)
+    {
+        id = 1U;
+    }
+    next_cmd_id = id;
+    last_cmd_id = id;
+
     g_ipc_mailbox.com = *com;
+    g_ipc_mailbox.cmd_id = id;
     g_ipc_mailbox.cmd_pending = 1;
 
-    logger_printf("[CM7][ipc_cm7_send_command] type=%u pending=1\r\n",
-                  (unsigned)com->type);
+    logger_printf("[CM7][ipc_cm7_send_command] type=%u id=%lu pending=1\r\n",
+                  (unsigned)com->type,
+                  (unsigned long)id);
 
     return 1;
+}
+
+uint32_t ipc_cm7_get_last_cmd_id(void)
+{
+    return last_cmd_id;
+}
+
+uint8_t ipc_cm7_poll_ack(uint32_t cmd_id, uint8_t *accepted)
+{
+    if (cmd_id == 0U)
+    {
+        return 0U;
+    }
+
+    if (g_ipc_mailbox.ack_id != cmd_id)
+    {
+        return 0U;
+    }
+
+    if (accepted != 0)
+    {
+        *accepted = (uint8_t)g_ipc_mailbox.ack_result;
+    }
+
+    return 1U;
 }
 
 const rt_status_t* ipc_cm7_get_status(void)

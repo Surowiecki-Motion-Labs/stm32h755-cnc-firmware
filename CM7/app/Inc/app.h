@@ -45,43 +45,36 @@ typedef enum
     APP_PM_ERROR
 } app_pm_state_t;
 
+/* IPC handshake phases while a buffered program waits for CM4. */
+typedef enum
+{
+    APP_WAIT_NONE = 0,
+    APP_WAIT_ACK,       /* waiting for CM4 ack/nack of the issued command */
+    APP_WAIT_BUSY_ON,   /* accepted motion/home command: wait for busy == 1 */
+    APP_WAIT_BUSY_OFF   /* busy was observed: wait for completion (busy == 0) */
+} app_wait_phase_t;
+
 typedef struct
 {
     m_state_t cm7_state;
     m_state_t add_state;
     g_cmd_t parsed_cmd;
     ipc_command_t ipc_cmd;
-    uint8_t waiting;
-    uint8_t motion_started;
+
+    app_wait_phase_t wait_phase;
+    uint32_t wait_cmd_id;
+    uint8_t wait_needs_busy;
+
+    uint32_t last_cmd_id;
+    uint8_t last_cmd_needs_busy;
+
     uint8_t program_end_pending;
 } app_t;
 
-static inline app_t app_t_constructor(m_state_t input_cm7_state,
-                                      m_state_t input_add_state,
-                                      g_cmd_t input_parsed_cmd,
-                                      ipc_command_t input_ipc_cmd,
-                                      uint8_t input_waiting,
-                                      uint8_t input_motion_started,
-                                      uint8_t input_program_end_pending)
-{
-    app_t output_app;
-    output_app.cm7_state = input_cm7_state;
-    output_app.add_state = input_add_state;
-    output_app.parsed_cmd = input_parsed_cmd;
-    output_app.ipc_cmd = input_ipc_cmd;
-    output_app.waiting = input_waiting;
-    output_app.motion_started = input_motion_started;
-    output_app.program_end_pending = input_program_end_pending;
-    return output_app;
-}
-
 static inline app_t app_t_default(void)
 {
-    return app_t_constructor((m_state_t){0},
-                             (m_state_t){0},
-                             (g_cmd_t){0},
-                             (ipc_command_t){0},
-                             0, 0, 0);
+    app_t output_app = {0};
+    return output_app;
 }
 
 void app_init(void);

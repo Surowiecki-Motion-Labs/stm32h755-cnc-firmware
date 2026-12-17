@@ -13,6 +13,13 @@ extern "C" {
 void ipc_cm7_init(void);
 
 uint8_t ipc_cm7_send_command(const ipc_command_t *command);
+
+/* Sequence id of the last command accepted by ipc_cm7_send_command(). */
+uint32_t ipc_cm7_get_last_cmd_id(void);
+
+/* Returns 1 when CM4 acknowledged cmd_id; *accepted gets IPC_ACK_OK / IPC_ACK_REJECTED. */
+uint8_t ipc_cm7_poll_ack(uint32_t cmd_id, uint8_t *accepted);
+
 const rt_status_t* ipc_cm7_get_status(void);
 
 #ifdef __cplusplus
