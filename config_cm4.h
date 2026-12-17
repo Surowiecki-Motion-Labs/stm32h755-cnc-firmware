@@ -10,7 +10,14 @@
 #define Z_DEFAULT_DIR         1U
 
 
-#define STEPGEN_TIMER_BASE_HZ      1000000UL
+/*
+ * Step timer tick must match the value used by stepgen_hw_set_frequency():
+ * TIM1/TIM2 run from the 64 MHz timer kernel clock with PSC = 63
+ * => 64 MHz / (63 + 1) = 1 MHz tick.
+ */
+#define STEPGEN_TIMER_CLOCK_HZ     64000000UL
+#define STEPGEN_TIMER_PRESCALER    63U
+#define STEPGEN_TIMER_BASE_HZ      (STEPGEN_TIMER_CLOCK_HZ / (STEPGEN_TIMER_PRESCALER + 1U))
 #define STEP_PULSE_WIDTH_US        10U
 #define STEPGEN_DEFAULT_FEED_HZ    200U
 #define STEPGEN_ENABLE_SETTLE_MS   500U
