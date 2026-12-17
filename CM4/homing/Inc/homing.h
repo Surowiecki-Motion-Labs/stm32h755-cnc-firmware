@@ -12,13 +12,16 @@ typedef struct
 {
     uint8_t busy;
     uint8_t req[AXIS_COUNT];
+    uint8_t completion_pending;
 } homing_t;
 
 static inline homing_t homing_t_constructor(uint8_t input_busy,
-                                            const uint8_t input_req[AXIS_COUNT])
+                                            const uint8_t input_req[AXIS_COUNT],
+                                            uint8_t input_completion_pending)
 {
     homing_t output_homing;
     output_homing.busy = input_busy;
+    output_homing.completion_pending = input_completion_pending;
 
     for (int i = 0; i < AXIS_COUNT; i++)
     {
@@ -32,7 +35,7 @@ static inline homing_t homing_t_constructor(uint8_t input_busy,
 static inline homing_t homing_t_default(void)
 {
     uint8_t zero_req[AXIS_COUNT] = {0};
-    return homing_t_constructor(0, zero_req);
+    return homing_t_constructor(0, zero_req, 0);
 }
 
 
