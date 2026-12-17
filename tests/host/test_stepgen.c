@@ -1,0 +1,363 @@
+#include "test_util.h"
+#include "mock_hal.h"
+#include "stepgen.h"
+#include "axis.h"
+#include "safety.h"
+#include "config.h"
+#include "config_cm4.h"
+
+#include <string.h>
+
+#define BIT(n) (1U << (n))
+
+#define ENA_BIT    BIT(7)  /* PE7  */
+#define X_STEP_BIT BIT(8)  /* PE8  */
+#define X_DIR_BIT  BIT(9)  /* PE9  */
+#define Y_STEP_BIT BIT(10) /* PE10 */
+#define Y_DIR_BIT  BIT(11) /* PE11 */
+#define Z_STEP_BIT BIT(12) /* PE12 */
+#define Z_DIR_BIT  BIT(13) /* PE13 */
+
+extern void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim);
+
+static void tick_tim1(void)
+{
+    HAL_TIM_PeriodElapsedCallback(mock_tim1());
+}
+
+static void tick_tim2(void)
+{
+    HAL_TIM_PeriodElapsedCallback(mock_tim2());
+}
+
+static void setup(void)
+{
+    mock_hal_reset();
+    axis_init();
+    sg_init();
+}
+
+static m_segment_t make_segment(int32_t x, int32_t y, int32_t z, uint32_t feed)
+{
+    m_segment_t seg = m_segment_t_default();
+
+    seg.target_steps[AXIS_X] = x;
+    seg.target_steps[AXIS_Y] = y;
+    seg.target_steps[AXIS_Z] = z;
+    seg.feed = feed;
+
+    return seg;
+}
+
+static void init_sets_safe_outputs(void)
+{
+    setup();
+
+    CHECK_EQ(sg_is_busy(), 0);
+    CHECK_EQ(mock_hal.gpioe_out & ENA_BIT, ENA_BIT); /* drivers disabled */
+    CHECK_EQ(mock_hal.gpioe_out & X_STEP_BIT, 0);
+    CHECK_EQ(mock_hal.gpioe_out & Y_STEP_BIT, 0);
+    CHECK_EQ(mock_hal.gpioe_out & Z_STEP_BIT, 0);
+    CHECK_EQ(mock_hal.gpioe_out & X_DIR_BIT, 0);
+    CHECK_EQ(mock_hal.gpioe_out & Y_DIR_BIT, 0);
+    CHECK_EQ(mock_hal.gpioe_out & Z_DIR_BIT, 0);
+    CHECK_EQ(mock_hal.tim_running[0], 0);
+    CHECK_EQ(mock_hal.tim_running[1], 0);
+    CHECK_EQ(mock_hal.tim_start_calls[0], 0);
+}
+
+static void start_prepares_drivers_and_timer(void)
+{
+    m_segment_t seg = make_segment(12800, 6400, 0, 1000);
+
+    setup();
+
+    CHECK_EQ(sg_start(&seg), 1);
+    CHECK_EQ(sg_is_busy(), 1);
+
+    /* driver enable is active-low */
+    CHECK_EQ(mock_hal.gpioe_out & ENA_BIT, 0);
+
+    /* positive deltas -> positive direction on all axes (delta 0 counts as positive) */
+    CHECK_EQ(mock_hal.gpioe_out & X_DIR_BIT, X_DIR_BIT);
+    CHECK_EQ(mock_hal.gpioe_out & Y_DIR_BIT, Y_DIR_BIT);
+    CHECK_EQ(mock_hal.gpioe_out & Z_DIR_BIT, Z_DIR_BIT);
+
+    /* settle (500 ms) + dir setup (2 ms) */
+    CHECK_EQ(mock_hal.delay_total_ms,
+             STEPGEN_ENABLE_SETTLE_MS + STEPGEN_DIR_SETUP_MS);
+
+    CHECK_EQ(mock_hal.tim_running[0], 1);
+    CHECK_EQ(mock_hal.tim_start_calls[0], 1);
+    CHECK_EQ(mock_hal.tim_arr[0], (STEPGEN_TIMER_BASE_HZ / 1000U) - 1U);
+    CHECK_EQ(sg_get_base_feed_hz(), 1000);
+    CHECK_EQ(sg_get_effective_feed_hz(), 1000);
+}
+
+static void start_rejects_null_and_busy(void)
+{
+    m_segment_t seg = make_segment(100, 0, 0, 1000);
+
+    setup();
+
+    CHECK_EQ(sg_start(0), 0);
+    CHECK_EQ(sg_start(&seg), 1);
+    CHECK_EQ(sg_start(&seg), 0);
+}
+
+static void zero_length_segment_is_not_started(void)
+{
+    m_segment_t seg = make_segment(0, 0, 0, 1000);
+
+    setup();
+
+    CHECK_EQ(sg_start(&seg), 0);
+    CHECK_EQ(sg_is_busy(), 0);
+    CHECK_EQ(mock_hal.tim_start_calls[0], 0);
+    CHECK_EQ(mock_hal.gpioe_out & ENA_BIT, ENA_BIT);
+}
+
+static void bresenham_interpolation_moves_xy(void)
+{
+    m_segment_t seg = make_segment(12800, 6400, 0, 12800);
+    int x_pulses = 0;
+    int y_pulses = 0;
+    int z_pulses = 0;
+
+    setup();
+    CHECK_EQ(sg_start(&seg), 1);
+
+    /* first 12799 major ticks are observable through the STEP pins */
+    for (int i = 0; i < 12799; i++)
+    {
+        tick_tim1();
+
+        if (mock_hal.gpioe_out & X_STEP_BIT) { x_pulses++; }
+        if (mock_hal.gpioe_out & Y_STEP_BIT) { y_pulses++; }
+        if (mock_hal.gpioe_out & Z_STEP_BIT) { z_pulses++; }
+
+        tick_tim2();
+        CHECK_EQ(mock_hal.gpioe_out & (X_STEP_BIT | Y_STEP_BIT | Z_STEP_BIT), 0);
+    }
+
+    CHECK_EQ(x_pulses, 12799);
+    CHECK_EQ(y_pulses, 6399); /* one Y step every two X steps */
+    CHECK_EQ(z_pulses, 0);
+
+    CHECK_EQ(axis_get_pos(AXIS_X), 12799);
+    CHECK_EQ(axis_get_pos(AXIS_Y), 6399);
+    CHECK_EQ(sg_get_remaining_steps(AXIS_X), 1);
+    CHECK_EQ(sg_get_remaining_steps(AXIS_Y), 1);
+    CHECK_EQ(sg_is_busy(), 1);
+
+    /* final tick completes the segment and snaps to targets */
+    tick_tim1();
+    CHECK_EQ(sg_is_busy(), 0);
+    CHECK_EQ(axis_get_pos(AXIS_X), 12800);
+    CHECK_EQ(axis_get_pos(AXIS_Y), 6400);
+    CHECK_EQ(axis_get_pos(AXIS_Z), 0);
+    CHECK_EQ(axis_get_target(AXIS_X), 12800);
+    CHECK_EQ(axis_get_target(AXIS_Y), 6400);
+    CHECK_EQ(sg_get_remaining_steps(AXIS_X), 0);
+    CHECK_EQ(sg_get_remaining_steps(AXIS_Y), 0);
+    CHECK_EQ(mock_hal.tim_running[0], 0);
+    CHECK_EQ(mock_hal.tim_running[1], 0);
+    CHECK_EQ(mock_hal.gpioe_out & (X_STEP_BIT | Y_STEP_BIT | Z_STEP_BIT), 0);
+
+    /* drivers stay enabled after segment end ... */
+    CHECK_EQ(mock_hal.gpioe_out & ENA_BIT, 0);
+
+    /* ... until the idle timeout elapses */
+    mock_hal.tick_ms += 100;
+    sg_run_idle();
+    CHECK_EQ(mock_hal.gpioe_out & ENA_BIT, 0);
+
+    mock_hal.tick_ms += (STEPGEN_ENABLE_IDLE_TIMEOUT_MS + 1U - 100U);
+    sg_run_idle();
+    CHECK_EQ(mock_hal.gpioe_out & ENA_BIT, ENA_BIT);
+}
+
+static void negative_move_sets_direction_and_counts_down(void)
+{
+    m_segment_t seg = make_segment(-640, 0, 0, 1000);
+
+    setup();
+    CHECK_EQ(sg_start(&seg), 1);
+    CHECK_EQ(mock_hal.gpioe_out & X_DIR_BIT, 0); /* negative direction */
+
+    tick_tim1();
+    CHECK_EQ(mock_hal.gpioe_out & X_STEP_BIT, X_STEP_BIT);
+    tick_tim2();
+    CHECK_EQ(mock_hal.gpioe_out & X_STEP_BIT, 0);
+    CHECK_EQ(axis_get_pos(AXIS_X), -1);
+
+    for (int i = 1; i < 640; i++)
+    {
+        tick_tim1();
+        tick_tim2();
+    }
+
+    CHECK_EQ(sg_is_busy(), 0);
+    CHECK_EQ(axis_get_pos(AXIS_X), -640);
+}
+
+static void pulse_timer_controls_step_width(void)
+{
+    m_segment_t seg = make_segment(100, 0, 0, 1000);
+
+    setup();
+    CHECK_EQ(sg_start(&seg), 1);
+
+    tick_tim1();
+    CHECK_EQ(mock_hal.tim_running[1], 1);
+    CHECK_EQ(mock_hal.tim_arr[1], STEP_PULSE_WIDTH_US - 1U);
+    CHECK_EQ(mock_hal.gpioe_out & X_STEP_BIT, X_STEP_BIT);
+
+    tick_tim2();
+    CHECK_EQ(mock_hal.tim_running[1], 0);
+    CHECK_EQ(mock_hal.gpioe_out & X_STEP_BIT, 0);
+}
+
+static void feed_override_rescales_active_timer(void)
+{
+    m_segment_t seg = make_segment(6400, 0, 0, 1000);
+
+    setup();
+    CHECK_EQ(sg_start(&seg), 1);
+    CHECK_EQ(mock_hal.tim_arr[0], (STEPGEN_TIMER_BASE_HZ / 1000U) - 1U);
+
+    sg_set_f_override(50);
+    CHECK_EQ(sg_get_f_override(), 50);
+    CHECK_EQ(sg_get_base_feed_hz(), 1000);
+    CHECK_EQ(sg_get_effective_feed_hz(), 500);
+    CHECK_EQ(mock_hal.tim_arr[0], (STEPGEN_TIMER_BASE_HZ / 500U) - 1U);
+
+    sg_set_f_override(150);
+    CHECK_EQ(sg_get_effective_feed_hz(), 1500);
+    CHECK_EQ(mock_hal.tim_arr[0], (STEPGEN_TIMER_BASE_HZ / 1500U) - 1U);
+
+    sg_set_f_override(1); /* clamped to minimum */
+    CHECK_EQ(sg_get_f_override(), FEED_OVERRIDE_MIN);
+    CHECK_EQ(sg_get_effective_feed_hz(), 50);
+    CHECK_EQ(mock_hal.tim_arr[0], (STEPGEN_TIMER_BASE_HZ / 50U) - 1U);
+
+    sg_set_f_override(999); /* clamped to maximum */
+    CHECK_EQ(sg_get_f_override(), FEED_OVERRIDE_MAX);
+    CHECK_EQ(sg_get_effective_feed_hz(), 1500);
+    CHECK_EQ(mock_hal.tim_arr[0], (STEPGEN_TIMER_BASE_HZ / 1500U) - 1U);
+}
+
+static void override_applied_at_start_and_default_feed_used(void)
+{
+    m_segment_t seg = make_segment(1000, 0, 0, 1000);
+
+    setup();
+    sg_set_f_override(50);
+
+    CHECK_EQ(sg_start(&seg), 1);
+    CHECK_EQ(sg_get_base_feed_hz(), 1000);
+    CHECK_EQ(sg_get_effective_feed_hz(), 500);
+    CHECK_EQ(mock_hal.tim_arr[0], (STEPGEN_TIMER_BASE_HZ / 500U) - 1U);
+
+    sg_stop();
+    sg_set_f_override(100);
+
+    m_segment_t seg_default = make_segment(1000, 0, 0, 0);
+    CHECK_EQ(sg_start(&seg_default), 1);
+    CHECK_EQ(sg_get_base_feed_hz(), STEPGEN_DEFAULT_FEED_HZ);
+    CHECK_EQ(mock_hal.tim_arr[0],
+             (STEPGEN_TIMER_BASE_HZ / STEPGEN_DEFAULT_FEED_HZ) - 1U);
+}
+
+static void hold_stops_pulses_and_resume_continues(void)
+{
+    m_segment_t seg = make_segment(6400, 0, 0, 1000);
+    int remaining_after_hold = 0;
+
+    setup();
+    CHECK_EQ(sg_start(&seg), 1);
+
+    for (int i = 0; i < 10; i++)
+    {
+        tick_tim1();
+        tick_tim2();
+    }
+    CHECK_EQ(axis_get_pos(AXIS_X), 10);
+
+    CHECK_EQ(sg_hold(), 1);
+    CHECK_EQ(sg_is_busy(), 1);
+    CHECK_EQ(mock_hal.tim_running[0], 0);
+    CHECK_EQ(mock_hal.tim_running[1], 0);
+    CHECK_EQ(mock_hal.gpioe_out & ENA_BIT, ENA_BIT);
+    CHECK_EQ(mock_hal.gpioe_out & X_STEP_BIT, 0);
+
+    remaining_after_hold = sg_get_remaining_steps(AXIS_X);
+    CHECK_EQ(remaining_after_hold, 6390);
+
+    /* ticks while held must not move the axis */
+    tick_tim1();
+    tick_tim2();
+    CHECK_EQ(axis_get_pos(AXIS_X), 10);
+    CHECK_EQ(sg_hold(), 0);
+
+    uint32_t delays_before_resume = mock_hal.delay_total_ms;
+    CHECK_EQ(sg_resume(), 1);
+    CHECK_EQ(mock_hal.tim_running[0], 1);
+    CHECK_EQ(mock_hal.gpioe_out & ENA_BIT, 0);
+    CHECK_EQ(mock_hal.delay_total_ms - delays_before_resume,
+             STEPGEN_ENABLE_SETTLE_MS + STEPGEN_DIR_SETUP_MS);
+
+    for (int i = 0; i < remaining_after_hold; i++)
+    {
+        tick_tim1();
+        tick_tim2();
+    }
+
+    CHECK_EQ(sg_is_busy(), 0);
+    CHECK_EQ(axis_get_pos(AXIS_X), 6400);
+    CHECK_EQ(sg_resume(), 0);
+}
+
+static void stop_aborts_motion_and_disables_drivers(void)
+{
+    m_segment_t seg = make_segment(6400, 0, 0, 1000);
+
+    setup();
+    CHECK_EQ(sg_start(&seg), 1);
+
+    for (int i = 0; i < 5; i++)
+    {
+        tick_tim1();
+        tick_tim2();
+    }
+
+    sg_stop();
+
+    CHECK_EQ(sg_is_busy(), 0);
+    CHECK_EQ(mock_hal.tim_running[0], 0);
+    CHECK_EQ(mock_hal.tim_running[1], 0);
+    CHECK_EQ(mock_hal.gpioe_out & ENA_BIT, ENA_BIT);
+    CHECK_EQ(mock_hal.gpioe_out & (X_STEP_BIT | Y_STEP_BIT | Z_STEP_BIT), 0);
+    CHECK_EQ(axis_get_pos(AXIS_X), 5);
+    CHECK_EQ(axis_get_target(AXIS_X), 6400);
+    CHECK_EQ(sg_get_remaining_steps(AXIS_X), 0);
+    CHECK_EQ(sg_get_base_feed_hz(), 0);
+    CHECK_EQ(sg_get_effective_feed_hz(), 0);
+}
+
+int main(void)
+{
+    RUN_TEST(init_sets_safe_outputs);
+    RUN_TEST(start_prepares_drivers_and_timer);
+    RUN_TEST(start_rejects_null_and_busy);
+    RUN_TEST(zero_length_segment_is_not_started);
+    RUN_TEST(bresenham_interpolation_moves_xy);
+    RUN_TEST(negative_move_sets_direction_and_counts_down);
+    RUN_TEST(pulse_timer_controls_step_width);
+    RUN_TEST(feed_override_rescales_active_timer);
+    RUN_TEST(override_applied_at_start_and_default_feed_used);
+    RUN_TEST(hold_stops_pulses_and_resume_continues);
+    RUN_TEST(stop_aborts_motion_and_disables_drivers);
+
+    return test_summary("stepgen");
+}
