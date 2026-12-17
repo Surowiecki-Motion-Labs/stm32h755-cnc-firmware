@@ -22,6 +22,7 @@ set(FW_INCLUDE_DIRS
     "${REPO_ROOT}/CM7/machine_state/Inc"
     "${REPO_ROOT}/CM7/motion_cmd/Inc"
     "${REPO_ROOT}/CM7/program_manager/Inc"
+    "${REPO_ROOT}/CM7/USB_DEVICE/App"
     "${REPO_ROOT}/CM4/ipc/Inc"
     "${REPO_ROOT}/CM4/axis/Inc"
     "${REPO_ROOT}/CM4/motion/Inc"
@@ -115,3 +116,7 @@ add_host_test(test_app_cm7
     ${REPO_ROOT}/CM4/ipc/Src/ipc_cm4.c
     ${REPO_ROOT}/CM7/logger/Src/logger.c)
 target_compile_definitions(test_app_cm7 PRIVATE IPC_MAILBOX_HOST_TEST)
+
+add_host_test(test_usb_rx
+    host/test_usb_rx.c
+    ${REPO_ROOT}/CM7/USB_DEVICE/App/usb_rx.c)
