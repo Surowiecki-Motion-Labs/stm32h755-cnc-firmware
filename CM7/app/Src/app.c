@@ -10,6 +10,7 @@
 #include "axis_t.h"
 
 #include <string.h>
+#include <stdbool.h>
 #include "rt_status.h"
 #include "app.h"
 
@@ -37,17 +38,20 @@ static void app_clear_wait(void)
 {
     global_app.wait_phase = APP_WAIT_NONE;
     global_app.wait_cmd_id = 0U;
+    global_app.wait_is_motion = 0U;
     global_app.wait_needs_busy = 0U;
+    global_app.wait_is_last_line = 0U;
+    global_app.wait_needs_idle = 0U;
 }
 
-static app_proc_res_t app_process_line_with_state(const char *line, m_state_t *state)
+static app_proc_res_t app_process_line_with_state(const char *line, m_state_t *state, uint8_t sync_live_position)
 {
     if (line == 0 || state == 0)
     {
         return app_make_err(APP_RES_BUILD_ERR, APP_ERR_NULL);
     }
 
-    if (state == &global_app.cm7_state)
+    if (sync_live_position != 0U && state == &global_app.cm7_state)
     {
         rt_status_t snapshot;
 
@@ -69,6 +73,7 @@ static app_proc_res_t app_process_line_with_state(const char *line, m_state_t *s
 
     cmd_build_error_t build_err = CMD_B_ERR_NONE;
     global_app.ipc_cmd = ipc_command_t_default();
+    global_app.last_cmd_state_before = *state;
 
     cmd_build_result_t build_res = motion_cmd_build(
         &global_app.parsed_cmd,
@@ -104,9 +109,15 @@ static app_proc_res_t app_process_line_with_state(const char *line, m_state_t *s
         }
 
         global_app.last_cmd_id = ipc_cm7_get_last_cmd_id();
+        global_app.last_cmd_is_motion =
+            (global_app.ipc_cmd.type == IPC_CMD_START_SEGMENT) ? 1U : 0U;
         global_app.last_cmd_needs_busy =
-            (global_app.ipc_cmd.type == IPC_CMD_START_SEGMENT ||
-             global_app.ipc_cmd.type == IPC_CMD_HOME) ? 1U : 0U;
+            (global_app.ipc_cmd.type == IPC_CMD_HOME) ? 1U : 0U;
+        global_app.last_cmd_needs_idle =
+            (global_app.ipc_cmd.type == IPC_CMD_HOME ||
+             global_app.ipc_cmd.type == IPC_CMD_SPINDLE_SET ||
+             global_app.ipc_cmd.type == IPC_CMD_SPINDLE_STOP) ? 1U : 0U;
+        global_app.last_cmd_is_last_line = (pm_get_count() == 1U) ? 1U : 0U;
 
         /* every IPC command waits for CM4 acknowledgement before advancing */
         out.wait = 1;
@@ -117,7 +128,14 @@ static app_proc_res_t app_process_line_with_state(const char *line, m_state_t *s
 
 static app_proc_res_t app_validate_add_line(const char *line)
 {
-    return app_process_line_with_state(line, &global_app.add_state);
+    return app_process_line_with_state(line, &global_app.add_state, 0U);
+}
+
+/* buffered program lines: positions are tracked logically (pipelined planning),
+   the live machine position lags behind the segment queue */
+static app_proc_res_t app_process_program_line(const char *line)
+{
+    return app_process_line_with_state(line, &global_app.cm7_state, 0U);
 }
 
 void app_init(void)
@@ -133,7 +151,8 @@ void app_init(void)
 
 app_proc_res_t app_process_line(const char *line)
 {
-    return app_process_line_with_state(line, &global_app.cm7_state);
+    /* manual GC line: anchor the modal position on the live machine position */
+    return app_process_line_with_state(line, &global_app.cm7_state, 1U);
 }
 
 app_proc_res_t app_add_line(const char *line)
@@ -361,6 +380,15 @@ void app_run(void)
                 return;
             }
 
+            if (ack_result == IPC_ACK_BUSY)
+            {
+                /* CM4 cannot accept now (segment queue full / ordering): undo the
+                   tentative modal build and retry the same line later */
+                global_app.cm7_state = global_app.wait_state_before;
+                global_app.wait_phase = APP_WAIT_RETRY;
+                return;
+            }
+
             if (ack_result != IPC_ACK_OK)
             {
                 app_clear_wait();
@@ -369,15 +397,36 @@ void app_run(void)
                 return;
             }
 
-            if (!global_app.wait_needs_busy)
+            const bool needs_busy_cycle =
+                (global_app.wait_is_motion && global_app.wait_is_last_line) ||
+                global_app.wait_needs_busy;
+
+            if (needs_busy_cycle)
             {
-                app_clear_wait();
-                pm_advance();
+                /* busy may already be visible in the same status snapshot */
+                global_app.wait_phase = st->busy ? APP_WAIT_BUSY_OFF : APP_WAIT_BUSY_ON;
                 return;
             }
 
-            /* busy may already be visible in the same status snapshot */
-            global_app.wait_phase = st->busy ? APP_WAIT_BUSY_OFF : APP_WAIT_BUSY_ON;
+            /* pipelined dispatch: non-final motion lines advance immediately */
+            app_clear_wait();
+            pm_advance();
+            return;
+        }
+
+        if (global_app.wait_phase == APP_WAIT_RETRY)
+        {
+            const int ready = global_app.wait_needs_idle
+                                  ? (!st->busy)
+                                  : (st->seg_queue_free > 0U);
+
+            if (!ready)
+            {
+                return;
+            }
+
+            /* clear the retry phase: the next app_run() re-executes the same line */
+            app_clear_wait();
             return;
         }
 
@@ -423,7 +472,7 @@ void app_run(void)
         return;
     }
 
-    res = app_process_line(line);
+    res = app_process_program_line(line);
 
     if (res.res != APP_RES_OK)
     {
@@ -436,7 +485,11 @@ void app_run(void)
     if (res.wait)
     {
         global_app.wait_cmd_id = global_app.last_cmd_id;
+        global_app.wait_is_motion = global_app.last_cmd_is_motion;
         global_app.wait_needs_busy = global_app.last_cmd_needs_busy;
+        global_app.wait_needs_idle = global_app.last_cmd_needs_idle;
+        global_app.wait_is_last_line = global_app.last_cmd_is_last_line;
+        global_app.wait_state_before = global_app.last_cmd_state_before;
         global_app.wait_phase = APP_WAIT_ACK;
     }
     else
