@@ -45,6 +45,8 @@ void ipc_cm7_init(void)
     g_ipc_mailbox.status.busy = 0;
     g_ipc_mailbox.status.alarm = 0;
     g_ipc_mailbox.status.estop = 0;
+    g_ipc_mailbox.status.seg_queue_count = 0;
+    g_ipc_mailbox.status.seg_queue_free = 0;
 }
 
 uint8_t ipc_cm7_send_command(const ipc_command_t *com)

@@ -59,7 +59,7 @@ static void send_pop_ack_roundtrip(void)
     /* still no ack until CM4 explicitly acknowledges */
     CHECK_EQ(ipc_cm7_poll_ack(id, &accepted), 0);
 
-    ipc_cm4_ack_command(id, 1);
+    ipc_cm4_ack_command(id, IPC_ACK_OK);
     CHECK_EQ(ipc_cm7_poll_ack(id, &accepted), 1);
     CHECK_EQ(accepted, IPC_ACK_OK);
 }
@@ -77,7 +77,7 @@ static void rejected_command_reports_nack(void)
     id = ipc_cm7_get_last_cmd_id();
     CHECK_EQ(ipc_cm4_pop_command(&popped, &id), 1);
 
-    ipc_cm4_ack_command(id, 0);
+    ipc_cm4_ack_command(id, IPC_ACK_REJECTED);
 
     CHECK_EQ(ipc_cm7_poll_ack(id, &accepted), 1);
     CHECK_EQ(accepted, IPC_ACK_REJECTED);
@@ -97,7 +97,7 @@ static void stale_ack_does_not_complete_new_command(void)
     CHECK_EQ(ipc_cm7_send_command(&cmd), 1);
     id1 = ipc_cm7_get_last_cmd_id();
     CHECK_EQ(ipc_cm4_pop_command(&popped, &popped_id), 1);
-    ipc_cm4_ack_command(id1, 1);
+    ipc_cm4_ack_command(id1, IPC_ACK_OK);
 
     CHECK_EQ(ipc_cm7_send_command(&cmd), 1);
     id2 = ipc_cm7_get_last_cmd_id();
@@ -110,7 +110,7 @@ static void stale_ack_does_not_complete_new_command(void)
 
     CHECK_EQ(ipc_cm4_pop_command(&popped, &popped_id), 1);
     CHECK_EQ(popped_id, id2);
-    ipc_cm4_ack_command(id2, 0);
+    ipc_cm4_ack_command(id2, IPC_ACK_REJECTED);
     CHECK_EQ(ipc_cm7_poll_ack(id2, &accepted), 1);
     CHECK_EQ(accepted, IPC_ACK_REJECTED);
 }
@@ -236,10 +236,32 @@ static void status_snapshot_rejects_update_in_progress(void)
     CHECK_EQ(ipc_cm7_read_status(0), 0);
 }
 
+static void busy_ack_is_distinct_from_rejected(void)
+{
+    ipc_command_t cmd = make_cmd(IPC_CMD_START_SEGMENT);
+    ipc_command_t popped = ipc_command_t_default();
+    uint32_t id = 0;
+    uint8_t result = IPC_ACK_OK;
+
+    setup();
+
+    CHECK_EQ(ipc_cm7_send_command(&cmd), 1);
+    id = ipc_cm7_get_last_cmd_id();
+    CHECK_EQ(ipc_cm4_pop_command(&popped, &id), 1);
+
+    ipc_cm4_ack_command(id, IPC_ACK_BUSY);
+
+    CHECK_EQ(ipc_cm7_poll_ack(id, &result), 1);
+    CHECK_EQ(result, IPC_ACK_BUSY);
+    CHECK(IPC_ACK_BUSY != IPC_ACK_REJECTED);
+    CHECK(IPC_ACK_BUSY != IPC_ACK_OK);
+}
+
 int main(void)
 {
     RUN_TEST(send_pop_ack_roundtrip);
     RUN_TEST(rejected_command_reports_nack);
+    RUN_TEST(busy_ack_is_distinct_from_rejected);
     RUN_TEST(stale_ack_does_not_complete_new_command);
     RUN_TEST(init_resets_mailbox_and_counter);
     RUN_TEST(pop_without_pending_command_fails);

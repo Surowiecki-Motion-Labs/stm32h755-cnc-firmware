@@ -83,6 +83,7 @@ CM7_SRCS=(
   CM7/USB_DEVICE/App/usbd_cdc_if.c
   CM7/USB_DEVICE/App/usbd_desc.c
   CM7/USB_DEVICE/App/usb_rx.c
+  CM7/USB_DEVICE/App/usb_tx.c
   CM7/USB_DEVICE/Target/usbd_conf.c
 )
 
@@ -119,6 +120,7 @@ CM4_SRCS=(
   CM4/homing/Src/homing.c
   CM4/ipc/Src/ipc_cm4.c
   CM4/motion/Src/motion_exec.c
+  CM4/motion/Src/motion_planner.c
   CM4/motion/Src/stepgen.c
   CM4/rt_status/Src/rt_status.c
   CM4/safety/Src/safety.c

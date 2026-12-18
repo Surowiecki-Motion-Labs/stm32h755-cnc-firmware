@@ -1,6 +1,7 @@
 #include "stepgen.h"
 #include "axis.h"
 #include "safety.h"
+#include "motion_planner.h"
 #include "main.h"
 #include "config.h"
 #include "config_cm4.h"
@@ -72,6 +73,15 @@ typedef struct
     uint32_t base_feed_hz;
     uint16_t feed_override_percent;
 
+    /* Trapezoidal ramp state (issue #31). Speeds are squared to avoid sqrt
+       in the energy updates; v2_step belongs to the currently scheduled step. */
+    uint32_t accel_steps_s2;
+    uint64_t v2_cur;
+    uint64_t v2_step;
+    uint64_t v2_max;
+    uint64_t v2_exit;
+    uint32_t exit_speed_hz;
+
     int32_t target_steps[AXIS_COUNT];
     int32_t delta_steps[AXIS_COUNT];
     int32_t remaining_steps[AXIS_COUNT];
@@ -88,12 +98,15 @@ static stepgen_state_t sg;
 static volatile uint8_t sg_pending_step_low_mask = 0U;
 static uint8_t sg_enable_active = 0U;
 static uint32_t sg_enable_last_active_ms = 0U;
+static uint8_t sg_dir_levels[AXIS_COUNT]; /* last DIR pin level per axis (0 = reset, 1 = set) */
+static uint32_t sg_last_exit_speed_hz = 0U;
 
 static void stepgen_hw_set_step_low_all(void);
 static void stepgen_hw_timer_start(void);
 static void stepgen_hw_timer_stop(void);
 static void stepgen_hw_pulse_timer_stop(void);
 static void stepgen_state_clear(void);
+static void stepgen_ramp_schedule_step(void);
 
 static uint32_t stepgen_abs32(int32_t v)
 {
@@ -163,7 +176,7 @@ static void stepgen_enable_set(uint8_t enable)
  * enable settle time, then wait for the DIR setup time and start TIM1.
  * Advanced from sg_run_idle() on every control cycle (m_exec_run()).
  */
-static void stepgen_begin_start_sequence(void)
+static void stepgen_begin_start_sequence(uint8_t dir_changed)
 {
     uint32_t now = HAL_GetTick();
 
@@ -171,13 +184,23 @@ static void stepgen_begin_start_sequence(void)
     {
         stepgen_enable_set(1U);
         sg.stage = SG_STAGE_ENABLE_SETTLE;
-    }
-    else
-    {
-        sg_enable_last_active_ms = now;
-        sg.stage = SG_STAGE_DIR_SETUP;
+        sg.stage_started_ms = now;
+        return;
     }
 
+    sg_enable_last_active_ms = now;
+
+    if (!dir_changed)
+    {
+        /* Issue #30: DIR pins unchanged -> start the next segment immediately
+           (no 2 ms DIR setup gap between queued segments). */
+        sg.stage = SG_STAGE_RUNNING;
+        sg.stage_started_ms = now;
+        stepgen_hw_timer_start();
+        return;
+    }
+
+    sg.stage = SG_STAGE_DIR_SETUP;
     sg.stage_started_ms = now;
 }
 
@@ -220,25 +243,33 @@ static void stepgen_finish_segment(void)
     stepgen_hw_set_step_low_all();
     sg_enable_last_active_ms = HAL_GetTick();
 
+    sg_last_exit_speed_hz = sg.exit_speed_hz;
+
     stepgen_state_clear();
 }
 
-static void stepgen_hw_set_dir(axis_id_t axis, uint8_t dir)
+static uint8_t stepgen_hw_set_dir(axis_id_t axis, uint8_t dir)
 {
     uint8_t hw_dir;
+    uint8_t changed;
 
     if (!axis_check(axis))
     {
-        return;
+        return 0U;
     }
 
     hw_dir = dir ? stepgen_axis_positive_dir[axis] : (uint8_t)!stepgen_axis_positive_dir[axis];
+
+    changed = (sg_dir_levels[axis] != hw_dir) ? 1U : 0U;
+    sg_dir_levels[axis] = hw_dir;
 
     HAL_GPIO_WritePin(
         stepgen_axis_hw[axis].dir_port,
         stepgen_axis_hw[axis].dir_pin,
         hw_dir ? STEPGEN_DIR_POSITIVE_STATE : STEPGEN_DIR_NEGATIVE_STATE
     );
+
+    return changed;
 }
 
 static void stepgen_hw_set_step_low_all(void)
@@ -305,6 +336,84 @@ static void stepgen_hw_set_frequency(uint32_t freq_hz)
     __HAL_TIM_SET_COUNTER(&htim1, 0U);
 }
 
+/*
+ * Stepgen ramp: at each major step the step frequency follows a trapezoidal
+ * profile bounded by accel_steps_s2, max speed (v2_max), the planned exit
+ * speed (v2_exit) and the remaining distance. Energy update per step:
+ *   v^2_next = clamp(v^2_step +/- 2*a, v2_max, v2_exit + 2*a*remaining)
+ * A step is scheduled at the speed constrained by the braking envelope so the
+ * segment can always reach its exit speed exactly at its end.
+ */
+static void stepgen_ramp_schedule_step(void)
+{
+    const uint64_t two_a = 2ULL * (uint64_t)sg.accel_steps_s2;
+    const uint32_t remaining = (sg.major_steps_total > sg.major_steps_done)
+                                   ? (sg.major_steps_total - sg.major_steps_done)
+                                   : 1U;
+    const uint64_t envelope = sg.v2_exit + two_a * (uint64_t)remaining;
+    uint64_t v2 = (sg.v2_cur < envelope) ? sg.v2_cur : envelope;
+    uint32_t freq;
+
+    if (v2 == 0U)
+    {
+        v2 = 1U;
+    }
+
+    sg.v2_step = v2;
+    freq = planner_isqrt64(v2);
+    if (freq == 0U)
+    {
+        freq = 1U;
+    }
+
+    stepgen_hw_set_frequency(freq);
+}
+
+static void stepgen_ramp_advance_after_step(void)
+{
+    const uint64_t two_a = 2ULL * (uint64_t)sg.accel_steps_s2;
+    uint64_t next_v2;
+    uint64_t envelope_next;
+    uint32_t remaining_next;
+
+    if (sg.major_steps_done >= sg.major_steps_total)
+    {
+        return;
+    }
+
+    if (sg.v2_step > sg.v2_max)
+    {
+        /* feed override lowered the target: decelerate within accel limit */
+        next_v2 = (sg.v2_step > two_a) ? (sg.v2_step - two_a) : 0U;
+        if (next_v2 < sg.v2_max)
+        {
+            next_v2 = sg.v2_max;
+        }
+    }
+    else
+    {
+        next_v2 = sg.v2_step + two_a;
+        if (next_v2 > sg.v2_max)
+        {
+            next_v2 = sg.v2_max;
+        }
+    }
+
+    remaining_next = sg.major_steps_total - sg.major_steps_done;
+    envelope_next = sg.v2_exit + two_a * (uint64_t)remaining_next;
+    if (next_v2 > envelope_next)
+    {
+        next_v2 = envelope_next;
+    }
+    if (next_v2 == 0U)
+    {
+        next_v2 = 1U;
+    }
+
+    sg.v2_cur = next_v2;
+    stepgen_ramp_schedule_step();
+}
+
 static void stepgen_hw_timer_start(void)
 {
     __HAL_TIM_CLEAR_FLAG(&htim1, TIM_FLAG_UPDATE);
@@ -366,6 +475,12 @@ static void stepgen_state_clear(void)
     sg.major_axis = AXIS_X;
     sg.major_steps_total = 0U;
     sg.major_steps_done = 0U;
+    sg.accel_steps_s2 = 0U;
+    sg.v2_cur = 0U;
+    sg.v2_step = 0U;
+    sg.v2_max = 0U;
+    sg.v2_exit = 0U;
+    sg.exit_speed_hz = 0U;
 
     for (int i = 0; i < AXIS_COUNT; i++)
     {
@@ -407,20 +522,6 @@ static axis_id_t stepgen_find_major_axis(void)
     return major;
 }
 
-static uint32_t stepgen_apply_feed_override(uint32_t base_feed_hz, uint16_t percent)
-{
-    uint32_t out;
-
-    out = (base_feed_hz * (uint32_t)percent) / PERCENT_SCALE;
-
-    if (out == 0U)
-    {
-        out = 1U;
-    }
-
-    return out;
-}
-
 void sg_init(void)
 {
     stepgen_state_clear();
@@ -429,18 +530,31 @@ void sg_init(void)
 
     stepgen_hw_init_outputs();
 
+    for (int i = 0; i < AXIS_COUNT; i++)
+    {
+        sg_dir_levels[i] = 0U; /* DIR pins were just reset by stepgen_hw_init_outputs() */
+    }
+
     stepgen_hw_timer_stop();
     stepgen_hw_pulse_timer_stop();
 
     stepgen_hw_set_step_low_all();
     stepgen_enable_set(0U);
 
+    sg_last_exit_speed_hz = 0U;
+
     sg.feed_override_percent = FEED_OVERRIDE_DEFAULT;
 }
 
-uint8_t sg_start(const m_segment_t *segment)
+static uint8_t stepgen_start_internal(const m_segment_t *segment,
+                                      uint32_t entry_speed_hz,
+                                      uint32_t max_speed_hz,
+                                      uint32_t exit_speed_hz,
+                                      uint8_t use_planner_max)
 {
     uint8_t any_motion = 0U;
+    uint8_t dir_changed = 0U;
+    uint64_t v2;
 
     if (segment == 0 || sg.busy || safety_get_estop() || safety_get_alarm())
     {
@@ -450,7 +564,6 @@ uint8_t sg_start(const m_segment_t *segment)
     stepgen_state_clear();
 
     sg.base_feed_hz = (segment->feed != 0U) ? segment->feed : STEPGEN_DEFAULT_FEED_HZ;
-    sg.feed_hz = stepgen_apply_feed_override(sg.base_feed_hz, sg.feed_override_percent);
 
     for (int i = 0; i < AXIS_COUNT; i++)
     {
@@ -473,7 +586,10 @@ uint8_t sg_start(const m_segment_t *segment)
         }
 
         axis_set_target((axis_id_t)i, target);
-        stepgen_hw_set_dir((axis_id_t)i, sg.direction[i]);
+        if (stepgen_hw_set_dir((axis_id_t)i, sg.direction[i]) != 0U)
+        {
+            dir_changed = 1U;
+        }
 
         if (sg.remaining_steps[i] > 0)
         {
@@ -490,6 +606,52 @@ uint8_t sg_start(const m_segment_t *segment)
     sg.major_steps_total = (uint32_t)sg.remaining_steps[sg.major_axis];
     sg.major_steps_done = 0U;
 
+    if (use_planner_max != 0U)
+    {
+        max_speed_hz = planner_max_speed_for_segment(segment,
+                                                     sg.delta_steps,
+                                                     sg.major_steps_total,
+                                                     sg.feed_override_percent);
+    }
+
+    if (max_speed_hz == 0U)
+    {
+        max_speed_hz = 1U;
+    }
+    if (entry_speed_hz > max_speed_hz)
+    {
+        entry_speed_hz = max_speed_hz;
+    }
+    if (exit_speed_hz > max_speed_hz)
+    {
+        exit_speed_hz = max_speed_hz;
+    }
+
+    sg.feed_hz = max_speed_hz;
+    sg.accel_steps_s2 = planner_accel_steps_s2();
+    sg.v2_max = (uint64_t)max_speed_hz * (uint64_t)max_speed_hz;
+    sg.exit_speed_hz = exit_speed_hz;
+    sg.v2_exit = (uint64_t)exit_speed_hz * (uint64_t)exit_speed_hz;
+
+    if (entry_speed_hz == 0U)
+    {
+        /* start from rest: first step at sqrt(a) so the ramp is finite */
+        v2 = (uint64_t)sg.accel_steps_s2;
+    }
+    else
+    {
+        v2 = (uint64_t)entry_speed_hz * (uint64_t)entry_speed_hz;
+    }
+    if (v2 > sg.v2_max)
+    {
+        v2 = sg.v2_max;
+    }
+    if (v2 == 0U)
+    {
+        v2 = 1U;
+    }
+    sg.v2_cur = v2;
+
     sg.busy = 1U;
     sg.held = 0U;
 
@@ -500,12 +662,41 @@ uint8_t sg_start(const m_segment_t *segment)
 
     sg_pending_step_low_mask = 0U;
 
-    stepgen_hw_set_frequency(sg.feed_hz);
     stepgen_hw_pulse_timer_stop();
     stepgen_hw_set_step_low_all();
-    stepgen_begin_start_sequence();
+    stepgen_ramp_schedule_step(); /* ARR for the first step */
+    stepgen_begin_start_sequence(dir_changed);
 
     return 1U;
+}
+
+uint8_t sg_start(const m_segment_t *segment)
+{
+    return stepgen_start_internal(segment, 0U, 0U, 0U, 1U);
+}
+
+uint8_t sg_start_planned(const m_segment_t *segment,
+                         uint32_t entry_speed_hz,
+                         uint32_t max_speed_hz,
+                         uint32_t exit_speed_hz)
+{
+    return stepgen_start_internal(segment, entry_speed_hz, max_speed_hz, exit_speed_hz, 0U);
+}
+
+void sg_set_exit_speed(uint32_t exit_speed_hz)
+{
+    if (!sg.busy)
+    {
+        return;
+    }
+
+    if (exit_speed_hz > sg.feed_hz)
+    {
+        exit_speed_hz = sg.feed_hz;
+    }
+
+    sg.exit_speed_hz = exit_speed_hz;
+    sg.v2_exit = (uint64_t)exit_speed_hz * (uint64_t)exit_speed_hz;
 }
 
 uint8_t sg_hold(void)
@@ -546,10 +737,10 @@ uint8_t sg_resume(void)
 
     sg_pending_step_low_mask = 0U;
 
-    stepgen_hw_set_frequency(sg.feed_hz);
+    stepgen_ramp_schedule_step(); /* re-apply ARR for the next ramp step */
     stepgen_hw_pulse_timer_stop();
     stepgen_hw_set_step_low_all();
-    stepgen_begin_start_sequence();
+    stepgen_begin_start_sequence(0U); /* enable was disabled by hold -> settle path */
 
     return 1U;
 }
@@ -673,6 +864,10 @@ void sg_time_tick(void)
            tick at very high feed rates) then calls stepgen_finish_segment(). */
         sg.finish_pending = 1U;
     }
+    else
+    {
+        stepgen_ramp_advance_after_step();
+    }
 }
 
 void sg_stop(void)
@@ -684,6 +879,8 @@ void sg_stop(void)
 
     stepgen_hw_set_step_low_all();
     stepgen_enable_set(0U);
+
+    sg_last_exit_speed_hz = 0U;
 
     stepgen_state_clear();
 }
@@ -739,10 +936,32 @@ void sg_set_f_override(uint16_t percent)
 
     sg.feed_override_percent = percent;
 
-    if (sg.busy && !sg.held)
+    if (sg.busy)
     {
-        sg.feed_hz = stepgen_apply_feed_override(sg.base_feed_hz, sg.feed_override_percent);
-        stepgen_hw_set_frequency(sg.feed_hz);
+        /* Recompute the target speed (override + per-axis limits). The ramp
+           approaches the new target respecting the acceleration limit; the
+           timer period is never rewritten abruptly. */
+        m_segment_t seg = m_segment_t_default();
+        uint32_t limited;
+
+        seg.feed = sg.base_feed_hz;
+        limited = planner_max_speed_for_segment(&seg,
+                                                sg.delta_steps,
+                                                sg.major_steps_total,
+                                                sg.feed_override_percent);
+        if (limited == 0U)
+        {
+            limited = 1U;
+        }
+
+        sg.feed_hz = limited;
+        sg.v2_max = (uint64_t)limited * (uint64_t)limited;
+
+        if (sg.exit_speed_hz > limited)
+        {
+            sg.exit_speed_hz = limited;
+            sg.v2_exit = (uint64_t)limited * (uint64_t)limited;
+        }
     }
 }
 
@@ -771,4 +990,19 @@ uint32_t sg_get_base_feed_hz(void)
 uint32_t sg_get_effective_feed_hz(void)
 {
     return sg.feed_hz;
+}
+
+uint32_t sg_get_current_speed_hz(void)
+{
+    if (!sg.busy)
+    {
+        return 0U;
+    }
+
+    return planner_isqrt64((sg.v2_step != 0U) ? sg.v2_step : sg.v2_cur);
+}
+
+uint32_t sg_get_last_exit_speed_hz(void)
+{
+    return sg_last_exit_speed_hz;
 }

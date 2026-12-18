@@ -5,6 +5,7 @@
 #include "spindle.h"
 #include "safety.h"
 #include "stepgen.h"
+#include "motion_exec.h"
 #include "config.h"
 #include "config_cm4.h"
 
@@ -12,7 +13,7 @@ static void setup(void)
 {
     mock_hal_reset();
     axis_init();
-    sg_init();
+    m_exec_init();
     spindle_init();
     rt_status_init();
 }
@@ -42,6 +43,8 @@ static void defaults_are_zeroed_with_100_percent_overrides(void)
     CHECK_EQ(st->busy, 0);
     CHECK_EQ(st->alarm, 0);
     CHECK_EQ(st->estop, 0);
+    CHECK_EQ(st->seg_queue_count, 0);
+    CHECK_EQ(st->seg_queue_free, 0); /* before the first rt_status_update() */
 }
 
 static void update_mirrors_axis_spindle_and_feed_state(void)
@@ -81,6 +84,9 @@ static void update_mirrors_axis_spindle_and_feed_state(void)
     CHECK_EQ(st->spindle_effective_rpm, 12000);
     CHECK_EQ(st->spindle_override_percent, 100);
     CHECK_EQ(st->spindle_dir_cw, 1);
+
+    CHECK_EQ(st->seg_queue_count, 0);
+    CHECK_EQ(st->seg_queue_free, SEGMENT_QUEUE_LEN);
 }
 
 static void all_homed_flag_follows_axes(void)

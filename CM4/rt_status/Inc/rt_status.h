@@ -33,6 +33,9 @@ typedef struct
     uint8_t alarm;
     uint8_t estop;
 
+    uint8_t seg_queue_count; /* segments waiting in the CM4 queue (excluding active) */
+    uint8_t seg_queue_free;  /* free slots in the CM4 segment queue */
+
     uint8_t homed[AXIS_COUNT];
     uint8_t all_homed;
 } rt_status_t;

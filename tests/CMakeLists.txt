@@ -67,10 +67,15 @@ add_host_test(test_spindle
     host/test_spindle.c
     ${REPO_ROOT}/CM4/spindle/Src/spindle.c)
 
+add_host_test(test_motion_planner
+    host/test_motion_planner.c
+    ${REPO_ROOT}/CM4/motion/Src/motion_planner.c)
+
 add_host_test(test_stepgen
     host/test_stepgen.c
     host/mock_hal.c
     ${REPO_ROOT}/CM4/motion/Src/stepgen.c
+    ${REPO_ROOT}/CM4/motion/Src/motion_planner.c
     ${REPO_ROOT}/CM4/axis/Src/axis.c
     ${REPO_ROOT}/CM4/safety/Src/safety.c)
 
@@ -81,7 +86,18 @@ add_host_test(test_rt_status
     ${REPO_ROOT}/CM4/axis/Src/axis.c
     ${REPO_ROOT}/CM4/safety/Src/safety.c
     ${REPO_ROOT}/CM4/spindle/Src/spindle.c
-    ${REPO_ROOT}/CM4/motion/Src/stepgen.c)
+    ${REPO_ROOT}/CM4/motion/Src/stepgen.c
+    ${REPO_ROOT}/CM4/motion/Src/motion_planner.c
+    ${REPO_ROOT}/CM4/motion/Src/motion_exec.c)
+
+add_host_test(test_motion_exec
+    host/test_motion_exec.c
+    host/mock_hal.c
+    ${REPO_ROOT}/CM4/motion/Src/motion_exec.c
+    ${REPO_ROOT}/CM4/motion/Src/stepgen.c
+    ${REPO_ROOT}/CM4/motion/Src/motion_planner.c
+    ${REPO_ROOT}/CM4/axis/Src/axis.c
+    ${REPO_ROOT}/CM4/safety/Src/safety.c)
 
 # --- CM4 interrupt vector wiring -------------------------------------------
 add_host_test(test_cm4_irq
@@ -120,6 +136,10 @@ target_compile_definitions(test_app_cm7 PRIVATE IPC_MAILBOX_HOST_TEST)
 add_host_test(test_usb_rx
     host/test_usb_rx.c
     ${REPO_ROOT}/CM7/USB_DEVICE/App/usb_rx.c)
+
+add_host_test(test_usb_tx
+    host/test_usb_tx.c
+    ${REPO_ROOT}/CM7/USB_DEVICE/App/usb_tx.c)
 
 add_host_test(test_version
     host/test_version.c)

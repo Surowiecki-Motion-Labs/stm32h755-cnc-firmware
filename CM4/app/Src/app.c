@@ -13,7 +13,7 @@ static void app_handle_ipc_command(void)
 {
     ipc_command_t com;
     uint32_t cmd_id = 0;
-    uint8_t accepted = 1U;
+    uint8_t result = IPC_ACK_OK;
 
     if (!ipc_cm4_pop_command(&com, &cmd_id))
     {
@@ -23,8 +23,23 @@ static void app_handle_ipc_command(void)
     switch (com.type)
     {
         case IPC_CMD_START_SEGMENT:
-            accepted = m_exec_start(&com.segment);
+        {
+            const m_exec_result_t exec_res = m_exec_submit(&com.segment);
+
+            if (exec_res == M_EXEC_FULL)
+            {
+                result = IPC_ACK_BUSY; /* queue full: CM7 retries the same line */
+            }
+            else if (exec_res == M_EXEC_REJECTED)
+            {
+                result = IPC_ACK_REJECTED;
+            }
+            else
+            {
+                result = IPC_ACK_OK;
+            }
             break;
+        }
 
         case IPC_CMD_STOP:
             m_exec_stop();
@@ -40,6 +55,13 @@ static void app_handle_ipc_command(void)
             break;
 
         case IPC_CMD_HOME:
+            /* ordering-sensitive: only start homing when all queued motion is drained */
+            if (m_exec_is_busy() || homing_is_busy())
+            {
+                result = IPC_ACK_BUSY;
+                break;
+            }
+
             if (com.home.home_x ||
                 com.home.home_y ||
                 com.home.home_z)
@@ -54,19 +76,30 @@ static void app_handle_ipc_command(void)
             {
                 homing_start_all();
             }
-            accepted = homing_is_busy();
+            result = homing_is_busy() ? IPC_ACK_OK : IPC_ACK_REJECTED;
             break;
 
         case IPC_CMD_SPINDLE_SET:
+            /* ordering-sensitive w.r.t. queued motion (e.g. M3 after a move) */
+            if (m_exec_is_busy())
+            {
+                result = IPC_ACK_BUSY;
+                break;
+            }
             spindle_start(com.spindle.rpm, com.spindle.direction_cw);
             break;
 
         case IPC_CMD_SPINDLE_STOP:
+            if (m_exec_is_busy())
+            {
+                result = IPC_ACK_BUSY;
+                break;
+            }
             spindle_stop();
             break;
 
         case IPC_CMD_SET_FEED_OVERRIDE:
-            sg_set_f_override(com.feed_override.percent);
+            m_exec_set_f_override(com.feed_override.percent);
             break;
 
         case IPC_CMD_SET_SPINDLE_OVERRIDE:
@@ -78,7 +111,7 @@ static void app_handle_ipc_command(void)
             break;
     }
 
-    ipc_cm4_ack_command(cmd_id, accepted);
+    ipc_cm4_ack_command(cmd_id, result);
 }
 
 void app_init(void)

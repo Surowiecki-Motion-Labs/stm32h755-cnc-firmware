@@ -239,7 +239,7 @@ static void pulse_timer_controls_step_width(void)
     CHECK_EQ(mock_hal.gpioe_out & X_STEP_BIT, 0);
 }
 
-static void feed_override_rescales_active_timer(void)
+static void feed_override_changes_target_without_instant_jump(void)
 {
     m_segment_t seg = make_segment(6400, 0, 0, 1000);
 
@@ -251,20 +251,33 @@ static void feed_override_rescales_active_timer(void)
     CHECK_EQ(sg_get_f_override(), 50);
     CHECK_EQ(sg_get_base_feed_hz(), 1000);
     CHECK_EQ(sg_get_effective_feed_hz(), 500);
+    /* no instantaneous frequency jump: the current/next step keeps its period */
+    CHECK_EQ(mock_hal.tim_arr[0], (STEPGEN_TIMER_BASE_HZ / 1000U) - 1U);
+
+    /* one emitted step later the ramp has decelerated to the new target (500) */
+    tick_tim1();
+    tick_tim2();
     CHECK_EQ(mock_hal.tim_arr[0], (STEPGEN_TIMER_BASE_HZ / 500U) - 1U);
 
     sg_set_f_override(150);
     CHECK_EQ(sg_get_effective_feed_hz(), 1500);
+    CHECK_EQ(mock_hal.tim_arr[0], (STEPGEN_TIMER_BASE_HZ / 500U) - 1U);
+    tick_tim1();
+    tick_tim2();
     CHECK_EQ(mock_hal.tim_arr[0], 666); /* round(1e6 / 1500) = 667 ticks */
 
     sg_set_f_override(1); /* clamped to minimum */
     CHECK_EQ(sg_get_f_override(), FEED_OVERRIDE_MIN);
     CHECK_EQ(sg_get_effective_feed_hz(), 50);
+    tick_tim1();
+    tick_tim2();
     CHECK_EQ(mock_hal.tim_arr[0], (STEPGEN_TIMER_BASE_HZ / 50U) - 1U);
 
     sg_set_f_override(999); /* clamped to maximum */
     CHECK_EQ(sg_get_f_override(), FEED_OVERRIDE_MAX);
     CHECK_EQ(sg_get_effective_feed_hz(), 1500);
+    tick_tim1();
+    tick_tim2();
     CHECK_EQ(mock_hal.tim_arr[0], 666);
 }
 
@@ -393,9 +406,17 @@ static void frequency_rounds_to_nearest_period_and_has_minimum(void)
 
     sg_stop();
 
-    /* absurdly high feed must not collapse the period below 2 ticks (500 kHz max) */
+    /* absurdly high feed must not collapse the period below 2 ticks (500 kHz max).
+       Use the planned API with an explicit cruise speed so the ramp start speed
+       does not mask the timer floor check. */
+    setup();
     m_segment_t fast = make_segment(6400, 0, 0, 1500000);
-    CHECK_EQ(start_and_settle(&fast), 1);
+    CHECK_EQ(sg_start_planned(&fast, 1500000, 1500000, 1500000), 1);
+    mock_hal.tick_ms += STEPGEN_ENABLE_SETTLE_MS;
+    sg_run_idle();
+    mock_hal.tick_ms += STEPGEN_DIR_SETUP_MS;
+    sg_run_idle();
+    CHECK_EQ(mock_hal.tim_running[0], 1);
     CHECK_EQ(mock_hal.tim_arr[0], 1);
 }
 
@@ -459,7 +480,7 @@ static void start_is_non_blocking_and_staged(void)
 static void start_while_enabled_only_waits_for_dir_setup(void)
 {
     m_segment_t first = make_segment(10, 0, 0, 1000);
-    m_segment_t second = make_segment(20, 0, 0, 1000);
+    m_segment_t second = make_segment(-10, 0, 0, 1000); /* direction change */
 
     setup();
 
@@ -480,7 +501,7 @@ static void start_while_enabled_only_waits_for_dir_setup(void)
     CHECK_EQ(axis_get_pos(AXIS_X), 10);
     CHECK_EQ(mock_hal.gpioe_out & ENA_BIT, 0); /* still enabled (idle timeout not reached) */
 
-    /* second start with drivers already enabled: only DIR setup (2 ms) is needed */
+    /* second start with drivers already enabled and DIR changed: DIR setup (2 ms) needed */
     uint32_t delays_before = mock_hal.delay_total_ms;
     uint32_t starts_before = mock_hal.tim_start_calls[0];
 
@@ -497,6 +518,180 @@ static void start_while_enabled_only_waits_for_dir_setup(void)
     sg_run_idle();
     CHECK_EQ(mock_hal.tim_running[0], 1);
     CHECK_EQ(mock_hal.delay_total_ms, delays_before);
+}
+
+/*
+ * Issue #30: a queued segment in the same direction starts immediately without
+ * the 2 ms DIR setup gap; a direction change still waits for DIR setup.
+ */
+static void same_direction_restart_skips_dir_setup(void)
+{
+    m_segment_t first = make_segment(2, 0, 0, 1000);
+    m_segment_t second = make_segment(4, 0, 0, 1000);
+
+    setup();
+
+    CHECK_EQ(start_and_settle(&first), 1);
+    tick_tim1();
+    tick_tim2();
+    tick_tim1();
+    tick_tim2();
+    CHECK_EQ(sg_is_busy(), 0);
+    CHECK_EQ(axis_get_pos(AXIS_X), 2);
+    CHECK_EQ(mock_hal.gpioe_out & ENA_BIT, 0); /* still enabled */
+
+    const uint32_t starts_before = mock_hal.tim_start_calls[0];
+
+    /* same direction: TIM1 starts right inside sg_start, no DIR setup wait */
+    CHECK_EQ(sg_start(&second), 1);
+    CHECK_EQ(sg_is_busy(), 1);
+    CHECK_EQ(mock_hal.tim_running[0], 1);
+    CHECK_EQ(mock_hal.tim_start_calls[0], starts_before + 1);
+    CHECK_EQ(mock_hal.delay_total_ms, 0);
+
+    tick_tim1();
+    tick_tim2();
+    CHECK_EQ(axis_get_pos(AXIS_X), 3);
+    tick_tim1();
+    tick_tim2();
+    CHECK_EQ(axis_get_pos(AXIS_X), 4);
+    CHECK_EQ(sg_is_busy(), 0);
+}
+
+static void direction_change_still_waits_for_dir_setup(void)
+{
+    m_segment_t first = make_segment(2, 0, 0, 1000);
+    m_segment_t back = make_segment(-2, 0, 0, 1000);
+
+    setup();
+
+    CHECK_EQ(start_and_settle(&first), 1);
+    tick_tim1();
+    tick_tim2();
+    tick_tim1();
+    tick_tim2();
+    CHECK_EQ(sg_is_busy(), 0);
+    CHECK_EQ(axis_get_pos(AXIS_X), 2);
+
+    CHECK_EQ(sg_start(&back), 1);
+    CHECK_EQ(mock_hal.gpioe_out & X_DIR_BIT, 0); /* direction pin changed */
+    CHECK_EQ(mock_hal.tim_running[0], 0);        /* must wait for DIR setup */
+
+    mock_hal.tick_ms += STEPGEN_DIR_SETUP_MS;
+    sg_run_idle();
+    CHECK_EQ(mock_hal.tim_running[0], 1);
+
+    for (int i = 0; i < 4; i++)
+    {
+        tick_tim1();
+        tick_tim2();
+    }
+    CHECK_EQ(sg_is_busy(), 0);
+    CHECK_EQ(axis_get_pos(AXIS_X), -2);
+}
+
+/*
+ * Issue #31: trapezoidal speed profile. Starting from rest the first step is
+ * slower than cruise, the middle reaches cruise feed and the last steps
+ * decelerate back toward rest; positions stay exact.
+ */
+static void ramp_accelerates_to_feed_and_decelerates_at_end(void)
+{
+    m_segment_t seg = make_segment(600, 0, 0, 256000);
+    const uint32_t cruise_arr = ((STEPGEN_TIMER_BASE_HZ + 128000U) / 256000U) - 1U; /* 3 */
+    uint32_t arr_after[600];
+
+    setup();
+    CHECK_EQ(start_and_settle(&seg), 1);
+
+    CHECK(sg_get_current_speed_hz() < 256000U);
+    CHECK(mock_hal.tim_arr[0] > cruise_arr);
+
+    for (int i = 0; i < 600; i++)
+    {
+        tick_tim1();
+        tick_tim2();
+        arr_after[i] = mock_hal.tim_arr[0];
+    }
+
+    CHECK_EQ(sg_is_busy(), 0);
+    CHECK_EQ(axis_get_pos(AXIS_X), 600);
+
+    /* acceleration: period shrinks step by step until cruise */
+    uint32_t min_arr = arr_after[0];
+    for (int i = 1; i < 590; i++)
+    {
+        if (arr_after[i] < min_arr)
+        {
+            min_arr = arr_after[i];
+        }
+    }
+    CHECK_EQ(min_arr, cruise_arr); /* cruise feed reached */
+
+    /* deceleration: the last scheduled steps get slower than cruise */
+    CHECK(arr_after[597] >= cruise_arr);
+    CHECK(arr_after[598] > cruise_arr);
+    CHECK(arr_after[598] >= arr_after[597]);
+}
+
+static void planned_start_respects_entry_and_exit_speeds(void)
+{
+    m_segment_t seg = make_segment(400, 0, 0, 256000);
+    const uint32_t cruise_arr = ((STEPGEN_TIMER_BASE_HZ + 128000U) / 256000U) - 1U; /* 3 */
+
+    setup();
+
+    /* enter at cruise speed and keep it through the segment (lookahead) */
+    CHECK_EQ(sg_start_planned(&seg, 256000, 256000, 256000), 1);
+    mock_hal.tick_ms += STEPGEN_ENABLE_SETTLE_MS;
+    sg_run_idle();
+    mock_hal.tick_ms += STEPGEN_DIR_SETUP_MS;
+    sg_run_idle();
+    CHECK_EQ(mock_hal.tim_running[0], 1);
+    CHECK_EQ(mock_hal.tim_arr[0], cruise_arr);
+
+    for (int i = 0; i < 399; i++)
+    {
+        tick_tim1();
+        tick_tim2();
+        CHECK_EQ(mock_hal.tim_arr[0], cruise_arr);
+    }
+    tick_tim1();
+    tick_tim2();
+    CHECK_EQ(sg_is_busy(), 0);
+    CHECK_EQ(axis_get_pos(AXIS_X), 400);
+    CHECK_EQ(sg_get_last_exit_speed_hz(), 256000);
+
+    /* lowering the exit speed mid-segment forces deceleration near the end */
+    setup();
+    m_segment_t longseg = make_segment(800, 0, 0, 256000);
+    CHECK_EQ(sg_start_planned(&longseg, 0, 256000, 256000), 1);
+    mock_hal.tick_ms += STEPGEN_ENABLE_SETTLE_MS;
+    sg_run_idle();
+    mock_hal.tick_ms += STEPGEN_DIR_SETUP_MS;
+    sg_run_idle();
+    for (int i = 0; i < 200; i++) /* acceleration needs ~128 steps */
+    {
+        tick_tim1();
+        tick_tim2();
+    }
+    CHECK_EQ(mock_hal.tim_arr[0], cruise_arr);
+    sg_set_exit_speed(0);
+    for (int i = 0; i < 598; i++) /* 798 of 800 steps: 2 steps left -> braking */
+    {
+        tick_tim1();
+        tick_tim2();
+    }
+    CHECK_EQ(sg_is_busy(), 1);
+    CHECK(mock_hal.tim_arr[0] > cruise_arr); /* decelerating to stop */
+    for (int i = 0; i < 2; i++)
+    {
+        tick_tim1();
+        tick_tim2();
+    }
+    CHECK_EQ(sg_is_busy(), 0);
+    CHECK_EQ(axis_get_pos(AXIS_X), 800);
+    CHECK_EQ(sg_get_last_exit_speed_hz(), 0);
 }
 
 static void stop_aborts_motion_and_disables_drivers(void)
@@ -535,14 +730,18 @@ int main(void)
     RUN_TEST(bresenham_interpolation_moves_xy);
     RUN_TEST(negative_move_sets_direction_and_counts_down);
     RUN_TEST(pulse_timer_controls_step_width);
-    RUN_TEST(feed_override_rescales_active_timer);
+    RUN_TEST(feed_override_changes_target_without_instant_jump);
     RUN_TEST(override_applied_at_start_and_default_feed_used);
     RUN_TEST(frequency_rounds_to_nearest_period_and_has_minimum);
     RUN_TEST(final_pulse_is_not_truncated);
     RUN_TEST(timer_config_matches_one_mhz_tick);
     RUN_TEST(start_is_non_blocking_and_staged);
     RUN_TEST(start_while_enabled_only_waits_for_dir_setup);
+    RUN_TEST(same_direction_restart_skips_dir_setup);
+    RUN_TEST(direction_change_still_waits_for_dir_setup);
     RUN_TEST(hold_stops_pulses_and_resume_continues);
+    RUN_TEST(ramp_accelerates_to_feed_and_decelerates_at_end);
+    RUN_TEST(planned_start_respects_entry_and_exit_speeds);
     RUN_TEST(stop_aborts_motion_and_disables_drivers);
 
     return test_summary("stepgen");

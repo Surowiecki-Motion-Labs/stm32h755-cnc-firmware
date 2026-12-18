@@ -6,6 +6,9 @@
 #define AXIS_COUNT              3
 #define PERCENT_SCALE           100U
 
+/* CM4 pending motion segment queue (waiting segments, excluding the active one). */
+#define SEGMENT_QUEUE_LEN       8U
+
 static const uint32_t UM_PER_MM = 1000U;
 static const uint32_t SECONDS_PER_MINUTE = 60U;
 

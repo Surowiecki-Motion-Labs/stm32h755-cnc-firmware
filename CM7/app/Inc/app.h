@@ -50,7 +50,8 @@ typedef enum
 {
     APP_WAIT_NONE = 0,
     APP_WAIT_ACK,       /* waiting for CM4 ack/nack of the issued command */
-    APP_WAIT_BUSY_ON,   /* accepted motion/home command: wait for busy == 1 */
+    APP_WAIT_RETRY,     /* IPC_ACK_BUSY: retry the same line when CM4 has capacity */
+    APP_WAIT_BUSY_ON,   /* accepted HOME/last motion line: wait for busy == 1 */
     APP_WAIT_BUSY_OFF   /* busy was observed: wait for completion (busy == 0) */
 } app_wait_phase_t;
 
@@ -63,10 +64,18 @@ typedef struct
 
     app_wait_phase_t wait_phase;
     uint32_t wait_cmd_id;
+    uint8_t wait_is_motion;
     uint8_t wait_needs_busy;
+    uint8_t wait_is_last_line;
+    uint8_t wait_needs_idle;
 
     uint32_t last_cmd_id;
+    uint8_t last_cmd_is_motion;
     uint8_t last_cmd_needs_busy;
+    uint8_t last_cmd_needs_idle;
+    uint8_t last_cmd_is_last_line;
+    m_state_t last_cmd_state_before; /* modal state before the tentative build */
+    m_state_t wait_state_before;     /* copy used if CM4 answers IPC_ACK_BUSY */
 
     uint8_t program_end_pending;
 } app_t;
