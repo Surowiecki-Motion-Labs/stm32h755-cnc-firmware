@@ -9,6 +9,10 @@
 /* CM4 pending motion segment queue (waiting segments, excluding the active one). */
 #define SEGMENT_QUEUE_LEN       8U
 
+/* G2/G3 arc segmentation (CM7): max linear chords per arc and sagitta tolerance. */
+#define ARC_MAX_SEGMENTS        128U
+#define ARC_CHORD_TOLERANCE_STEPS 1U
+
 static const uint32_t UM_PER_MM = 1000U;
 static const uint32_t SECONDS_PER_MINUTE = 60U;
 

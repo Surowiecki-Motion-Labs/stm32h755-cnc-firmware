@@ -77,6 +77,7 @@ CM7_SRCS=(
   CM7/ipc/Src/ipc_cm7.c
   CM7/logger/Src/logger.c
   CM7/machine_state/Src/machine_state.c
+  CM7/motion_cmd/Src/gcode_arc.c
   CM7/motion_cmd/Src/motion_cmd_builder.c
   CM7/program_manager/Src/program_manager.c
   CM7/USB_DEVICE/App/usb_device.c
