@@ -570,6 +570,29 @@ static void stop_and_overrides_survive_busy_mailbox(void)
     CHECK_EQ(app_get_program_state(), APP_PM_IDLE);
 }
 
+static void failed_add_line_does_not_pollute_validation_state(void)
+{
+    setup();
+
+    CHECK_EQ(app_add_line("G90;").res, APP_RES_OK);
+    CHECK_EQ(app_get_program_count(), 1);
+
+    /* invalid arc carries F9999: rejected, must not leak feed into add_state */
+    app_proc_res_t res = app_add_line("G2 X1000 Y500 I500 J0 F9999;");
+    CHECK_EQ(res.res, APP_RES_BUILD_ERR);
+    CHECK_EQ(res.err, APP_ERR_BUILD);
+    CHECK_EQ(app_get_program_count(), 1);
+
+    /* feed was never set by an accepted line, so this must be NO_FEED */
+    res = app_add_line("G1 X1000;");
+    CHECK_EQ(res.res, APP_RES_BUILD_ERR);
+    CHECK_EQ(res.err, APP_ERR_NO_FEED);
+    CHECK_EQ(app_get_program_count(), 1);
+
+    CHECK_EQ(app_add_line("G1 X1000 F6000;").res, APP_RES_OK);
+    CHECK_EQ(app_get_program_count(), 2);
+}
+
 static void program_ending_with_modal_line_waits_for_motion_end(void)
 {
     ipc_command_t com;
@@ -620,6 +643,7 @@ int main(void)
     RUN_TEST(arc_add_validation_tracks_live_and_queued_state);
     RUN_TEST(pause_waits_for_pending_ack_then_holds_and_resumes);
     RUN_TEST(stop_and_overrides_survive_busy_mailbox);
+    RUN_TEST(failed_add_line_does_not_pollute_validation_state);
     RUN_TEST(program_ending_with_modal_line_waits_for_motion_end);
 
     return test_summary("app_cm7");
