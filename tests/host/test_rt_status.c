@@ -8,14 +8,24 @@
 #include "motion_exec.h"
 #include "config.h"
 #include "config_cm4.h"
+#include "main.h"
 
 static void setup(void)
 {
     mock_hal_reset();
     axis_init();
+    safety_init();
     m_exec_init();
     spindle_init();
     rt_status_init();
+}
+
+static void run_safety_samples(int samples)
+{
+    for (int i = 0; i < samples; i++)
+    {
+        safety_run();
+    }
 }
 
 static void defaults_are_zeroed_with_100_percent_overrides(void)
@@ -45,6 +55,7 @@ static void defaults_are_zeroed_with_100_percent_overrides(void)
     CHECK_EQ(st->busy, 0);
     CHECK_EQ(st->alarm, 0);
     CHECK_EQ(st->estop, 0);
+    CHECK_EQ(st->fault_mask, 0);
     CHECK_EQ(st->seg_queue_count, 0);
     CHECK_EQ(st->seg_queue_free, 0); /* before the first rt_status_update() */
 }
@@ -103,6 +114,32 @@ static void update_mirrors_axis_spindle_and_feed_state(void)
     CHECK_EQ(st->seg_queue_free, SEGMENT_QUEUE_LEN);
 }
 
+static void fault_mask_mirrors_safety_state(void)
+{
+    setup();
+
+    mock_hal_set_input(ESTOP_GPIO_Port, ESTOP_Pin, 0);
+    run_safety_samples(SAFETY_DEBOUNCE_SAMPLES);
+    rt_status_update();
+    CHECK_EQ(rt_status_get()->estop, 1);
+    CHECK_EQ(rt_status_get()->fault_mask, (uint8_t)SAFETY_FAULT_ESTOP);
+
+    mock_hal_set_input(ESTOP_GPIO_Port, ESTOP_Pin, 1);
+    run_safety_samples(SAFETY_DEBOUNCE_SAMPLES);
+    safety_reset();
+    rt_status_update();
+    CHECK_EQ(rt_status_get()->fault_mask, 0);
+
+    safety_raise_fault(SAFETY_FAULT_ALARM_Z);
+    rt_status_update();
+    CHECK_EQ(rt_status_get()->alarm, 1);
+    CHECK_EQ(rt_status_get()->fault_mask, (uint8_t)SAFETY_FAULT_ALARM_Z);
+
+    safety_reset();
+    rt_status_update();
+    CHECK_EQ(rt_status_get()->fault_mask, 0);
+}
+
 static void all_homed_flag_follows_axes(void)
 {
     setup();
@@ -145,6 +182,7 @@ int main(void)
 {
     RUN_TEST(defaults_are_zeroed_with_100_percent_overrides);
     RUN_TEST(update_mirrors_axis_spindle_and_feed_state);
+    RUN_TEST(fault_mask_mirrors_safety_state);
     RUN_TEST(all_homed_flag_follows_axes);
     RUN_TEST(status_flags_are_set_and_kept_across_update);
 
