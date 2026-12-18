@@ -110,6 +110,8 @@ Faults are stopped immediately (STEP timers stopped, ENA off, queue cleared, spi
 After the physical input is released, `STOP;` (CM4 `IPC_CMD_STOP`) clears the latched fault.
 Wiring and polarity macros are configurable in `config_cm4.h` / `CM4/Core/Inc/main.h`.
 
+Hardware bring-up procedure: [docs/HARDWARE_BRINGUP.md](docs/HARDWARE_BRINGUP.md).
+
 ## Build
 
 The project is intended to be opened and built with STM32CubeIDE.
