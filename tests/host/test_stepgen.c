@@ -5,6 +5,7 @@
 #include "safety.h"
 #include "config.h"
 #include "config_cm4.h"
+#include "main.h"
 
 #include <string.h>
 
@@ -34,6 +35,7 @@ static void setup(void)
 {
     mock_hal_reset();
     axis_init();
+    safety_init();
     sg_init();
 }
 
@@ -694,6 +696,62 @@ static void planned_start_respects_entry_and_exit_speeds(void)
     CHECK_EQ(sg_get_last_exit_speed_hz(), 0);
 }
 
+/* Issue #12: a limit switch blocks motion into the switch direction and trips
+   an alarm (disabling the drivers); moving away stays possible. */
+static void limit_switch_blocks_motion_into_limit(void)
+{
+    m_segment_t neg = make_segment(-100, 0, 0, 1000);
+    m_segment_t pos = make_segment(100, 0, 0, 1000);
+
+    /* limit already active: negative move is rejected at start */
+    setup();
+    mock_hal_set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 0);
+    CHECK_EQ(sg_start(&neg), 0);
+    CHECK_EQ(sg_is_busy(), 0);
+    CHECK_EQ(safety_get_alarm(), 1);
+    CHECK_EQ(mock_hal.tim_start_calls[0], 0);
+
+    mock_hal_set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 1);
+    safety_reset();
+    CHECK_EQ(safety_get_alarm(), 0);
+
+    /* mid-move hit: next tick trips, no pulse is emitted, ENA disabled */
+    setup();
+    CHECK_EQ(start_and_settle(&neg), 1);
+    tick_tim1();
+    tick_tim2();
+    tick_tim1();
+    tick_tim2();
+    CHECK_EQ(axis_get_pos(AXIS_X), -2);
+    mock_hal_set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 0);
+    tick_tim1();
+    CHECK_EQ(safety_get_alarm(), 1);
+    CHECK_EQ(sg_is_busy(), 0);
+    CHECK_EQ(mock_hal.tim_running[0], 0);
+    CHECK_EQ(mock_hal.gpioe_out & ENA_BIT, ENA_BIT);
+    CHECK_EQ(axis_get_pos(AXIS_X), -2);
+
+    /* moving away (positive) is allowed even with the limit active */
+    setup();
+    mock_hal_set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 0);
+    CHECK_EQ(start_and_settle(&pos), 1);
+    tick_tim1();
+    tick_tim2();
+    CHECK_EQ(axis_get_pos(AXIS_X), 1);
+    CHECK_EQ(safety_get_alarm(), 0);
+
+    /* homing mode bypasses the limit guard (homing watches the switch itself) */
+    setup();
+    mock_hal_set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 0);
+    safety_set_homing_mode(1);
+    CHECK_EQ(start_and_settle(&neg), 1);
+    tick_tim1();
+    tick_tim2();
+    CHECK_EQ(axis_get_pos(AXIS_X), -1);
+    CHECK_EQ(safety_get_alarm(), 0);
+    safety_set_homing_mode(0);
+}
+
 static void stop_aborts_motion_and_disables_drivers(void)
 {
     m_segment_t seg = make_segment(6400, 0, 0, 1000);
@@ -742,6 +800,7 @@ int main(void)
     RUN_TEST(hold_stops_pulses_and_resume_continues);
     RUN_TEST(ramp_accelerates_to_feed_and_decelerates_at_end);
     RUN_TEST(planned_start_respects_entry_and_exit_speeds);
+    RUN_TEST(limit_switch_blocks_motion_into_limit);
     RUN_TEST(stop_aborts_motion_and_disables_drivers);
 
     return test_summary("stepgen");
