@@ -73,9 +73,13 @@ typedef struct
     uint32_t base_feed_hz;
     uint16_t feed_override_percent;
 
-    /* Trapezoidal ramp state (issue #31). Speeds are squared to avoid sqrt
-       in the energy updates; v2_step belongs to the currently scheduled step. */
+    /* S-curve ramp state (issue #44). Speeds are squared to avoid sqrt
+       in the energy updates; v2_step belongs to the currently scheduled step.
+       accel_cur is the signed acceleration command (steps/s^2) that is slewed
+       within the jerk limit (jerk_steps_s3). */
     uint32_t accel_steps_s2;
+    uint64_t jerk_steps_s3;
+    int32_t accel_cur;
     uint64_t v2_cur;
     uint64_t v2_step;
     uint64_t v2_max;
@@ -337,21 +341,91 @@ static void stepgen_hw_set_frequency(uint32_t freq_hz)
 }
 
 /*
- * Stepgen ramp: at each major step the step frequency follows a trapezoidal
- * profile bounded by accel_steps_s2, max speed (v2_max), the planned exit
- * speed (v2_exit) and the remaining distance. Energy update per step:
- *   v^2_next = clamp(v^2_step +/- 2*a, v2_max, v2_exit + 2*a*remaining)
- * A step is scheduled at the speed constrained by the braking envelope so the
- * segment can always reach its exit speed exactly at its end.
+ * S-curve ramp (issue #44): acceleration is slewed within the jerk limit and
+ * the velocity profile follows a jerk-limited S-curve. Energy update per step:
+ * the step emitted at v2_step lasts dt = 1 / sqrt(v2_step) seconds; during
+ * that interval acceleration moves from a_old to a_new at the jerk limit, so
+ * the next scheduled speed satisfies v2_next = v2_step + 2 * (a_old+a_new)/2.
+ *
+ * Braking starts when the conservative jerk-limited stopping distance
+ *   (v^2 - ve^2)/(2a) + (v + ve)*a/(2J)   (reaches max deceleration)
+ *   (v + ve)*sqrt((v - ve)/J)             (triangular decel profile)
+ * reaches the remaining distance, and is released smoothly (jerk back to zero
+ * acceleration) before the exit speed.
  */
+
+/* Steps needed to decelerate from v to v_exit with the jerk limit. */
+static uint64_t stepgen_ramp_stop_steps(uint32_t v, uint32_t v_exit)
+{
+    const uint64_t a = (uint64_t)sg.accel_steps_s2;
+    const uint64_t jerk = sg.jerk_steps_s3;
+    uint64_t delta;
+
+    if (v <= v_exit || a == 0U)
+    {
+        return 0U;
+    }
+
+    delta = (uint64_t)(v - v_exit);
+
+    if (jerk == 0U)
+    {
+        return ((uint64_t)v * (uint64_t)v -
+                (uint64_t)v_exit * (uint64_t)v_exit) /
+               (2ULL * a);
+    }
+
+    {
+        const uint64_t k = (a * a) / jerk;
+
+        if (delta >= k)
+        {
+            const uint64_t d1 =
+                ((uint64_t)v * (uint64_t)v -
+                 (uint64_t)v_exit * (uint64_t)v_exit) / (2ULL * a);
+            const uint64_t d2 =
+                (((uint64_t)v + (uint64_t)v_exit) * a) / (2ULL * jerk);
+            return d1 + d2;
+        }
+        else
+        {
+            const uint64_t root =
+                planner_isqrt64(delta * jerk);
+            return (((uint64_t)v + (uint64_t)v_exit) * root) / jerk;
+        }
+    }
+}
+
+static uint8_t stepgen_ramp_braking_needed(uint32_t v,
+                                           uint32_t remaining_steps)
+{
+    uint64_t distance = stepgen_ramp_stop_steps(v, sg.exit_speed_hz);
+
+    if (sg.accel_cur > 0 && sg.jerk_steps_s3 != 0U)
+    {
+        const uint64_t unwind =
+            (((uint64_t)v * (uint64_t)sg.accel_cur) + sg.jerk_steps_s3 - 1U) /
+            sg.jerk_steps_s3;
+        distance += unwind;
+    }
+
+    return (distance >= (uint64_t)remaining_steps) ? 1U : 0U;
+}
+
+/* Velocity gain (steps/s) while acceleration ramps from |a| to zero. */
+static uint64_t stepgen_ramp_accel_gain_steps_s(uint64_t abs_accel)
+{
+    if (sg.jerk_steps_s3 == 0U || abs_accel == 0U)
+    {
+        return 0U;
+    }
+
+    return (abs_accel * abs_accel) / (2ULL * sg.jerk_steps_s3);
+}
+
 static void stepgen_ramp_schedule_step(void)
 {
-    const uint64_t two_a = 2ULL * (uint64_t)sg.accel_steps_s2;
-    const uint32_t remaining = (sg.major_steps_total > sg.major_steps_done)
-                                   ? (sg.major_steps_total - sg.major_steps_done)
-                                   : 1U;
-    const uint64_t envelope = sg.v2_exit + two_a * (uint64_t)remaining;
-    uint64_t v2 = (sg.v2_cur < envelope) ? sg.v2_cur : envelope;
+    uint64_t v2 = sg.v2_cur;
     uint32_t freq;
 
     if (v2 == 0U)
@@ -371,46 +445,140 @@ static void stepgen_ramp_schedule_step(void)
 
 static void stepgen_ramp_advance_after_step(void)
 {
-    const uint64_t two_a = 2ULL * (uint64_t)sg.accel_steps_s2;
-    uint64_t next_v2;
-    uint64_t envelope_next;
-    uint32_t remaining_next;
+    const int64_t a_max = (int64_t)sg.accel_steps_s2;
+    const uint64_t jerk = sg.jerk_steps_s3;
+    uint64_t remaining_next;
+    uint32_t v;
+    uint64_t da_limit;
+    int64_t a_old;
+    int64_t a_new;
+    int64_t target;
+    int64_t v2_next;
+    uint32_t v_max;
 
     if (sg.major_steps_done >= sg.major_steps_total)
     {
         return;
     }
 
-    if (sg.v2_step > sg.v2_max)
+    remaining_next = (uint64_t)(sg.major_steps_total - sg.major_steps_done);
+    v = planner_isqrt64(sg.v2_step);
+    if (v == 0U)
     {
-        /* feed override lowered the target: decelerate within accel limit */
-        next_v2 = (sg.v2_step > two_a) ? (sg.v2_step - two_a) : 0U;
-        if (next_v2 < sg.v2_max)
+        v = 1U;
+    }
+
+    if (jerk != 0U)
+    {
+        da_limit = jerk / (uint64_t)v;
+        if (da_limit == 0U)
         {
-            next_v2 = sg.v2_max;
+            da_limit = 1U;
         }
     }
     else
     {
-        next_v2 = sg.v2_step + two_a;
-        if (next_v2 > sg.v2_max)
+        da_limit = (uint64_t)(2 * a_max);
+    }
+    if (da_limit > (uint64_t)(2 * a_max))
+    {
+        da_limit = (uint64_t)(2 * a_max);
+    }
+
+    a_old = (int64_t)sg.accel_cur;
+    v_max = planner_isqrt64(sg.v2_max);
+
+    if (sg.v2_step > sg.v2_max)
+    {
+        /* feed override lowered the target: decelerate, releasing near target */
+        const uint64_t gain = stepgen_ramp_accel_gain_steps_s(
+            (a_old < 0) ? (uint64_t)(-a_old) : 0U);
+
+        if (a_old < 0 && v <= v_max && (uint64_t)(v_max - v) <= gain)
         {
-            next_v2 = sg.v2_max;
+            target = 0;
+        }
+        else
+        {
+            target = -a_max;
         }
     }
-
-    remaining_next = sg.major_steps_total - sg.major_steps_done;
-    envelope_next = sg.v2_exit + two_a * (uint64_t)remaining_next;
-    if (next_v2 > envelope_next)
+    else if (stepgen_ramp_braking_needed(v, (uint32_t)remaining_next) != 0U)
     {
-        next_v2 = envelope_next;
+        const uint64_t gain = stepgen_ramp_accel_gain_steps_s(
+            (a_old < 0) ? (uint64_t)(-a_old) : 0U);
+
+        if (a_old < 0 && v > sg.exit_speed_hz &&
+            (uint64_t)(v - sg.exit_speed_hz) <= gain)
+        {
+            /* jerk back to zero acceleration to arrive at the exit speed */
+            target = 0;
+        }
+        else
+        {
+            target = -a_max;
+        }
     }
-    if (next_v2 == 0U)
+    else if (sg.v2_step < sg.v2_max)
     {
-        next_v2 = 1U;
+        const uint64_t a_pos = (a_old > 0) ? (uint64_t)a_old : 0U;
+        const uint64_t gain_v = stepgen_ramp_accel_gain_steps_s(a_pos);
+
+        /* release acceleration early enough that it ramps down to zero at v_max */
+        if (a_pos != 0U && ((uint64_t)v + gain_v) >= (uint64_t)v_max)
+        {
+            target = 0;
+        }
+        else
+        {
+            target = a_max;
+        }
+    }
+    else
+    {
+        target = 0;
     }
 
-    sg.v2_cur = next_v2;
+    a_new = a_old;
+    if (target > a_new)
+    {
+        const int64_t diff = target - a_new;
+        a_new += (diff > (int64_t)da_limit) ? (int64_t)da_limit : diff;
+    }
+    else if (target < a_new)
+    {
+        const int64_t diff = a_new - target;
+        a_new -= (diff > (int64_t)da_limit) ? (int64_t)da_limit : diff;
+    }
+
+    /* v2_next = v2_step + 2 * average acceleration over the step */
+    v2_next = (int64_t)sg.v2_step + (a_old + a_new);
+
+    if (a_new > 0 && v2_next > (int64_t)sg.v2_max)
+    {
+        v2_next = (int64_t)sg.v2_max;
+        a_new = 0;
+    }
+    if (sg.v2_step > sg.v2_max && v2_next < (int64_t)sg.v2_max)
+    {
+        v2_next = (int64_t)sg.v2_max;
+        if (a_new < 0)
+        {
+            a_new = 0;
+        }
+    }
+    if (a_new < 0 && v2_next < (int64_t)sg.v2_exit)
+    {
+        v2_next = (int64_t)sg.v2_exit;
+        a_new = 0;
+    }
+    if (v2_next < 1)
+    {
+        v2_next = 1;
+    }
+
+    sg.accel_cur = (int32_t)a_new;
+    sg.v2_cur = (uint64_t)v2_next;
     stepgen_ramp_schedule_step();
 }
 
@@ -476,6 +644,8 @@ static void stepgen_state_clear(void)
     sg.major_steps_total = 0U;
     sg.major_steps_done = 0U;
     sg.accel_steps_s2 = 0U;
+    sg.jerk_steps_s3 = 0U;
+    sg.accel_cur = 0;
     sg.v2_cur = 0U;
     sg.v2_step = 0U;
     sg.v2_max = 0U;
@@ -641,6 +811,8 @@ static uint8_t stepgen_start_internal(const m_segment_t *segment,
 
     sg.feed_hz = max_speed_hz;
     sg.accel_steps_s2 = planner_accel_steps_s2();
+    sg.jerk_steps_s3 = planner_jerk_steps_s3();
+    sg.accel_cur = 0;
     sg.v2_max = (uint64_t)max_speed_hz * (uint64_t)max_speed_hz;
     sg.exit_speed_hz = exit_speed_hz;
     sg.v2_exit = (uint64_t)exit_speed_hz * (uint64_t)exit_speed_hz;

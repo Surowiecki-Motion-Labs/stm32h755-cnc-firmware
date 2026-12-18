@@ -93,7 +93,7 @@ TIM1 defines the step timing and TIM2 controls the STEP pulse width.
 For multi-axis moves, the step generator selects the major axis and distributes steps on the remaining axes using a Bresenham-like interpolation method.
 
 Segments are queued (`SEGMENT_QUEUE_LEN = 8`) and executed back-to-back.
-The motion planner computes trapezoidal acceleration/deceleration ramps, scales the feed override smoothly, applies per-axis speed limits and chooses junction speeds with a backward lookahead pass over the queue (GRBL-style junction deviation).
+The motion planner computes jerk-limited S-curve acceleration/deceleration ramps (`PLANNER_MAX_ACCEL_MM_S2`, `PLANNER_MAX_JERK_MM_S3`), scales the feed override smoothly, applies per-axis speed limits and chooses junction speeds with a backward lookahead pass over the queue (GRBL-style junction deviation).
 Same-direction queued segments keep a continuous DIR level (no 2 ms DIR setup gap); a direction change still waits for the DIR setup time.
 
 `G2`/`G3` arcs in the XY plane use `I`/`J` center offsets (relative to the start point, in the same units as `X`/`Y`). The CM7 expands each arc into up to `ARC_MAX_SEGMENTS` (128) linear chords within `ARC_CHORD_TOLERANCE_STEPS` (1 step), keeps tangential speed constant by scaling each chord feed with `major_steps / chord_length`, and dispatches the chords through the normal pipelined IPC path. Full circles are supported by repeating the start point (`G2 X.. Y.. I.. J..`).

@@ -27,6 +27,8 @@ typedef struct
 
 uint32_t planner_isqrt64(uint64_t value);
 uint32_t planner_accel_steps_s2(void);
+/* Jerk limit in steps/s^3 (PLANNER_MAX_JERK_MM_S3 converted to steps). */
+uint64_t planner_jerk_steps_s3(void);
 
 /* Feed override + per-axis limits applied to a segment's requested feed. */
 uint32_t planner_max_speed_for_segment(const m_segment_t *segment,

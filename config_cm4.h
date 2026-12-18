@@ -57,6 +57,7 @@
  * Feed values on the wire are steps/s along the major axis (1280 steps/mm). */
 #define STEPS_PER_MM                    1280U
 #define PLANNER_MAX_ACCEL_MM_S2         200000UL
+#define PLANNER_MAX_JERK_MM_S3          1000000000UL
 #define PLANNER_JUNCTION_DEVIATION_UM   10U
 #define X_MAX_FEED_STEPS_S              500000UL
 #define Y_MAX_FEED_STEPS_S              500000UL
