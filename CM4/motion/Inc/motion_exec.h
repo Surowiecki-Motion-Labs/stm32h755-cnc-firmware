@@ -34,6 +34,10 @@ uint8_t m_exec_is_busy(void);
 uint8_t m_exec_queue_count(void);
 uint8_t m_exec_queue_free(void);
 
+/* Feed override through the planner: updates active speed smoothly and
+   re-plans queued segment limits/junction speeds (issue #31). */
+void m_exec_set_f_override(uint16_t percent);
+
 #ifdef __cplusplus
 }
 #endif

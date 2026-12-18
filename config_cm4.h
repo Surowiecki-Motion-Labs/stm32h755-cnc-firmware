@@ -53,4 +53,13 @@
 #define SPINDLE_RPM_MAX             20000
 #define SPINDLE_DEFAULT_DIR_CW      1U
 
+/* Motion planner (issue #31): trapezoidal ramps + junction lookahead.
+ * Feed values on the wire are steps/s along the major axis (1280 steps/mm). */
+#define STEPS_PER_MM                    1280U
+#define PLANNER_MAX_ACCEL_MM_S2         200000UL
+#define PLANNER_JUNCTION_DEVIATION_UM   10U
+#define X_MAX_FEED_STEPS_S              500000UL
+#define Y_MAX_FEED_STEPS_S              500000UL
+#define Z_MAX_FEED_STEPS_S              200000UL
+
 #endif /* CONFIG_CM4_H_ */

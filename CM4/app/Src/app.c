@@ -99,7 +99,7 @@ static void app_handle_ipc_command(void)
             break;
 
         case IPC_CMD_SET_FEED_OVERRIDE:
-            sg_set_f_override(com.feed_override.percent);
+            m_exec_set_f_override(com.feed_override.percent);
             break;
 
         case IPC_CMD_SET_SPINDLE_OVERRIDE:
