@@ -287,6 +287,8 @@ static app_proc_res_t app_process_line_with_state(const char *line,
 
         if (arc_res == CMD_BUILD_ERR)
         {
+            /* validation/execution state must not be polluted by a rejected line */
+            *state = global_app.last_cmd_state_before;
             return app_map_build_error(build_err);
         }
 
@@ -329,6 +331,8 @@ static app_proc_res_t app_process_line_with_state(const char *line,
 
     if (build_res == CMD_BUILD_ERR)
     {
+        /* e.g. rejected G28/feed line: keep modal state unchanged */
+        *state = global_app.last_cmd_state_before;
         return app_map_build_error(build_err);
     }
 
