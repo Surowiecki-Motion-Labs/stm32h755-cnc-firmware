@@ -585,6 +585,18 @@ static uint8_t stepgen_start_internal(const m_segment_t *segment,
             sg.remaining_steps[i] = -delta;
         }
 
+        /* Issue #12: normal motion into an active limit switch is rejected and
+           latches an alarm; homing mode watches the switch in homing.c. */
+        if (!safety_is_homing_mode() &&
+            sg.remaining_steps[i] > 0 &&
+            sg.direction[i] == 0U &&
+            safety_get_limit((axis_id_t)i))
+        {
+            safety_raise_alarm();
+            stepgen_state_clear();
+            return 0U;
+        }
+
         axis_set_target((axis_id_t)i, target);
         if (stepgen_hw_set_dir((axis_id_t)i, sg.direction[i]) != 0U)
         {
@@ -760,6 +772,21 @@ void sg_time_tick(void)
         return;
     }
 
+    if (!safety_is_homing_mode())
+    {
+        for (int i = 0; i < AXIS_COUNT; i++)
+        {
+            if (sg.remaining_steps[i] > 0 &&
+                sg.direction[i] == 0U &&
+                safety_get_limit((axis_id_t)i))
+            {
+                safety_raise_alarm();
+                sg_stop();
+                return;
+            }
+        }
+    }
+
     if (sg_pending_step_low_mask != 0U)
     {
         stepgen_hw_finish_pulse();
@@ -870,7 +897,7 @@ void sg_time_tick(void)
     }
 }
 
-void sg_stop(void)
+static void stepgen_stop_internal(uint8_t disable_drivers)
 {
     stepgen_hw_timer_stop();
     stepgen_hw_pulse_timer_stop();
@@ -878,11 +905,28 @@ void sg_stop(void)
     sg_pending_step_low_mask = 0U;
 
     stepgen_hw_set_step_low_all();
-    stepgen_enable_set(0U);
+    if (disable_drivers != 0U)
+    {
+        stepgen_enable_set(0U);
+    }
+    else if (sg_enable_active != 0U)
+    {
+        sg_enable_last_active_ms = HAL_GetTick();
+    }
 
     sg_last_exit_speed_hz = 0U;
 
     stepgen_state_clear();
+}
+
+void sg_stop(void)
+{
+    stepgen_stop_internal(1U);
+}
+
+void sg_stop_keep_enable(void)
+{
+    stepgen_stop_internal(0U);
 }
 
 void sg_run_idle(void)

@@ -16,8 +16,55 @@ mock_hal_state_t mock_hal;
 void mock_hal_reset(void)
 {
     memset(&mock_hal, 0, sizeof(mock_hal));
+
+    mock_hal.gpioe_in = 0xFFFFU; /* pull-up inputs idle high */
+    mock_hal.gpioa_in = 0xFFFFU;
+
     htim1.Instance = &mock_tim1_instance;
     htim2.Instance = &mock_tim2_instance;
+}
+
+void mock_hal_set_input(GPIO_TypeDef *GPIOx, uint16_t pin, int level)
+{
+    uint32_t *in_reg = 0;
+
+    if (GPIOx == GPIOE)
+    {
+        in_reg = &mock_hal.gpioe_in;
+    }
+    else if (GPIOx == GPIOA)
+    {
+        in_reg = &mock_hal.gpioa_in;
+    }
+    else
+    {
+        return;
+    }
+
+    if (level != 0)
+    {
+        *in_reg |= pin;
+    }
+    else
+    {
+        *in_reg &= (uint32_t)~pin;
+    }
+}
+
+GPIO_PinState HAL_GPIO_ReadPin(GPIO_TypeDef *GPIOx, uint16_t GPIO_Pin)
+{
+    uint32_t in_reg = 0U;
+
+    if (GPIOx == GPIOE)
+    {
+        in_reg = mock_hal.gpioe_in;
+    }
+    else if (GPIOx == GPIOA)
+    {
+        in_reg = mock_hal.gpioa_in;
+    }
+
+    return ((in_reg & GPIO_Pin) != 0U) ? GPIO_PIN_SET : GPIO_PIN_RESET;
 }
 
 int mock_tim_index(TIM_HandleTypeDef *htim)

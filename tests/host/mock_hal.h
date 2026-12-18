@@ -18,6 +18,8 @@ typedef struct
 
     uint32_t gpioe_out;
     uint32_t gpioa_out;
+    uint32_t gpioe_in;
+    uint32_t gpioa_in;
     int gpio_write_calls;
 
     TIM_HandleTypeDef *irq_handled[16];
@@ -31,5 +33,8 @@ void mock_hal_reset(void);
 int mock_tim_index(TIM_HandleTypeDef *htim);
 TIM_HandleTypeDef *mock_tim1(void);
 TIM_HandleTypeDef *mock_tim2(void);
+
+/* Drives an external input level (independent of the output latch). */
+void mock_hal_set_input(GPIO_TypeDef *GPIOx, uint16_t pin, int level);
 
 #endif /* MOCK_HAL_H */

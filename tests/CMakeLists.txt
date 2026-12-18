@@ -108,7 +108,8 @@ add_host_test(test_cm4_irq
 add_host_test(test_safety
     host/test_safety.c
     host/mock_hal.c
-    ${REPO_ROOT}/CM4/safety/Src/safety.c)
+    ${REPO_ROOT}/CM4/safety/Src/safety.c
+    ${REPO_ROOT}/CM4/axis/Src/axis.c)
 
 add_host_test(test_homing
     host/test_homing.c
