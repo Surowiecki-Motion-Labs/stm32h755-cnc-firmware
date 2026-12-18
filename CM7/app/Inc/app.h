@@ -56,12 +56,27 @@ typedef enum
     APP_WAIT_BUSY_OFF   /* busy was observed: wait for completion (busy == 0) */
 } app_wait_phase_t;
 
+typedef enum
+{
+    APP_CTRL_NONE = 0,
+    APP_CTRL_HOLD,
+    APP_CTRL_RESUME,
+    APP_CTRL_STOP
+} app_pending_ctrl_t;
+
 typedef struct
 {
     m_state_t cm7_state;
     m_state_t add_state;
     g_cmd_t parsed_cmd;
     ipc_command_t ipc_cmd;
+
+    /* Deferred CM7 -> CM4 commands (never overwrite an in-flight IPC command). */
+    app_pending_ctrl_t pending_ctrl;
+    uint8_t pending_feed_override_valid;
+    uint16_t pending_feed_override;
+    uint8_t pending_spindle_override_valid;
+    uint16_t pending_spindle_override;
 
     app_wait_phase_t wait_phase;
     uint32_t wait_cmd_id;
