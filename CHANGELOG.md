@@ -4,6 +4,25 @@ All notable changes to the STM32H755 CNC firmware are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.6.1] - 2026-12-18
+
+### Fixed
+- CM7 arc validation for streaming programs: the first `ADD` of a new program now
+  anchors the validation shadow state at the live machine position, and `add_state`
+  is preserved across `RUN` so `G2`/`G3` lines appended while the program is running
+  (HMI refill after the 32-line buffer drains) are validated against the logical end
+  of the queued program (position, G90/G91 modal state, modal feed). Previously such
+  valid arcs were rejected with `ERR:BUILD`. Found by simulator `test_sim_stress`
+  (PR #25).
+- CM7 control commands no longer race with an in-flight IPC command/ACK. `PAUSE`,
+  `RESUME`, `STOP`, `FOVR` and `SOVR` are deferred and delivered by `app_run()` once
+  the mailbox/ACK is free; `HOLD` waits for the pending ACK and stops arc dispatch
+  between chords, `STOP` supersedes queued controls and resets local state immediately
+  (previous code could answer `ERR:STATE` and leave the program stuck mid-arc or
+  reject STOP at a chord-dispatch boundary while motion continued).
+- Host test `test_app_cm7` extended for live/queued arc validation, deferred
+  pause/resume and STOP/FOVR with a busy mailbox.
+
 ## [1.6.0] - 2026-12-18
 
 ### Added
@@ -142,6 +161,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (USB CDC text protocol, G-code parser, 32-line program buffer, IPC mailbox) and CM4
   (STEP/DIR generator on TIM1/TIM2, logical homing, spindle and RT status).
 
+[1.6.1]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.6.1
 [1.6.0]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.6.0
 [1.4.0]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.4.0
 [1.3.0]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.3.0
