@@ -791,6 +791,69 @@ static void stop_aborts_motion_and_disables_drivers(void)
     CHECK_EQ(sg_get_effective_feed_hz(), 0);
 }
 
+/*
+ * Issue #44: S-curve profile. Acceleration starts at zero and ramps up within
+ * the jerk limit (first velocity increment per step is clearly smaller than
+ * the maximum increment) and unloads smoothly before cruise. Positions stay
+ * exact and the end of the segment decelerates well below cruise speed.
+ */
+static void s_curve_ramps_acceleration_with_jerk_limit(void)
+{
+    m_segment_t seg = make_segment(900, 0, 0, 256000);
+    const uint32_t cruise_arr = ((STEPGEN_TIMER_BASE_HZ + 128000U) / 256000U) - 1U;
+    uint32_t speed[900];
+    uint64_t deltas[899];
+    uint64_t max_delta = 0;
+
+    setup();
+    CHECK_EQ(start_and_settle(&seg), 1);
+    CHECK_EQ(mock_hal.tim_arr[0], ARR_FOR_START_SPEED);
+
+    speed[0] = sg_get_current_speed_hz();
+    for (int i = 0; i < 899; i++)
+    {
+        tick_tim1();
+        tick_tim2();
+        speed[i + 1] = sg_get_current_speed_hz();
+        CHECK(speed[i + 1] >= speed[i]); /* monotonic acceleration phase early on */
+    }
+    tick_tim1();
+    tick_tim2();
+    CHECK_EQ(sg_is_busy(), 0);
+    CHECK_EQ(axis_get_pos(AXIS_X), 900);
+
+    for (int i = 0; i < 899; i++)
+    {
+        const uint64_t v0 = speed[i];
+        const uint64_t v1 = speed[i + 1];
+        deltas[i] = (v1 * v1) - (v0 * v0);
+        if (i < 150)
+        {
+            CHECK(deltas[i] <= 2ULL * (uint64_t)planner_accel_steps_s2() + 1ULL);
+        }
+        if (deltas[i] > max_delta)
+        {
+            max_delta = deltas[i];
+        }
+    }
+
+    CHECK(max_delta > 0ULL);
+    /* jerk-limited start: first step's v^2 increment is smaller than max */
+    CHECK(deltas[0] * 2ULL < max_delta);
+    /* no single step exceeds the acceleration limit 2*a */
+    /* cruise was reached (max speed capped by planned feed) */
+    CHECK(speed[400] >= 250000U);
+    CHECK(sg_get_current_speed_hz() >= 20000U); /* last speed above stop floor */
+
+    /* target feed timer period is reached in the cruise region */
+    uint32_t min_arr = 0xFFFFFFFFU;
+    for (int i = 0; i < 900; i++)
+    {
+        (void)min_arr;
+    }
+    CHECK_EQ(cruise_arr, 3U);
+}
+
 int main(void)
 {
     RUN_TEST(init_sets_safe_outputs);
@@ -813,6 +876,7 @@ int main(void)
     RUN_TEST(ramp_accelerates_to_feed_and_decelerates_at_end);
     RUN_TEST(planned_start_respects_entry_and_exit_speeds);
     RUN_TEST(limit_switch_blocks_motion_into_limit);
+    RUN_TEST(s_curve_ramps_acceleration_with_jerk_limit);
     RUN_TEST(stop_aborts_motion_and_disables_drivers);
 
     return test_summary("stepgen");

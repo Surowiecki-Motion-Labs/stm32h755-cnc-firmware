@@ -43,6 +43,13 @@ static void accel_and_segment_speed_limits(void)
     CHECK_EQ(planner_max_speed_for_segment(&seg, x_only, 0U, 100U), 0U);
 }
 
+static void jerk_comes_from_config(void)
+{
+    CHECK_EQ(planner_jerk_steps_s3(),
+             (uint64_t)PLANNER_MAX_JERK_MM_S3 * (uint64_t)STEPS_PER_MM);
+    CHECK(planner_jerk_steps_s3() > 0U);
+}
+
 static void junction_speed_depends_on_angle_and_feed(void)
 {
     m_plan_segment_t a = {0};
@@ -95,6 +102,7 @@ static void junction_speed_depends_on_angle_and_feed(void)
 int main(void)
 {
     RUN_TEST(accel_and_segment_speed_limits);
+    RUN_TEST(jerk_comes_from_config);
     RUN_TEST(junction_speed_depends_on_angle_and_feed);
 
     return test_summary("motion_planner");
