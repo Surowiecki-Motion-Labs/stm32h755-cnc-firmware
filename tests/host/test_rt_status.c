@@ -40,6 +40,8 @@ static void defaults_are_zeroed_with_100_percent_overrides(void)
     CHECK_EQ(st->spindle_base_rpm, 0);
     CHECK_EQ(st->spindle_effective_rpm, 0);
     CHECK_EQ(st->spindle_override_percent, SPINDLE_OVERRIDE_DEFAULT);
+    CHECK_EQ(st->spindle_pwm_permille, 0);
+    CHECK_EQ(st->spindle_ena, 0);
     CHECK_EQ(st->busy, 0);
     CHECK_EQ(st->alarm, 0);
     CHECK_EQ(st->estop, 0);
@@ -84,6 +86,18 @@ static void update_mirrors_axis_spindle_and_feed_state(void)
     CHECK_EQ(st->spindle_effective_rpm, 12000);
     CHECK_EQ(st->spindle_override_percent, 100);
     CHECK_EQ(st->spindle_dir_cw, 1);
+    CHECK_EQ(st->spindle_pwm_permille, 600); /* 12000 / 20000 rpm */
+    CHECK_EQ(st->spindle_ena, 1);
+
+    spindle_set_override_percent(50);
+    rt_status_update();
+    CHECK_EQ(st->spindle_effective_rpm, 6000);
+    CHECK_EQ(st->spindle_pwm_permille, 300);
+
+    spindle_stop();
+    rt_status_update();
+    CHECK_EQ(st->spindle_pwm_permille, 0);
+    CHECK_EQ(st->spindle_ena, 0);
 
     CHECK_EQ(st->seg_queue_count, 0);
     CHECK_EQ(st->seg_queue_free, SEGMENT_QUEUE_LEN);
