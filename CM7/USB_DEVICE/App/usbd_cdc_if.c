@@ -516,7 +516,7 @@ static void process_received_line(const char *line)
                  "RXRU=%ld;RYRU=%ld;RZRU=%ld;"
                  "BF=%lu;EF=%lu;FOVR=%u;"
                  "SPON=%u;SBRPM=%ld;SERPM=%ld;SOVR=%u;SDIR=%u;SPWM=%u;SENA=%u;"
-                 "BUSY=%u;ALARM=%u;ESTOP=%u;HX=%u;HY=%u;HZ=%u;ALL=%u;QF=%u;QL=%u;VER=%s\r\n",
+                 "BUSY=%u;ALARM=%u;ESTOP=%u;FLT=%u;HX=%u;HY=%u;HZ=%u;ALL=%u;QF=%u;QL=%u;VER=%s\r\n",
 
                  (long)rt->position_steps[0],
                  (long)rt->position_steps[1],
@@ -557,6 +557,7 @@ static void process_received_line(const char *line)
                  (unsigned)rt->busy,
                  (unsigned)rt->alarm,
                  (unsigned)rt->estop,
+                 (unsigned)rt->fault_mask,
                  (unsigned)rt->homed[0],
                  (unsigned)rt->homed[1],
                  (unsigned)rt->homed[2],

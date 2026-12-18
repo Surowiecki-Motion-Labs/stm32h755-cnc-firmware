@@ -34,6 +34,7 @@ typedef struct
     uint8_t busy;
     uint8_t alarm;
     uint8_t estop;
+    uint8_t fault_mask; /* SAFETY_FAULT_* bitmask (FLT=) */
 
     uint8_t seg_queue_count; /* segments waiting in the CM4 queue (excluding active) */
     uint8_t seg_queue_free;  /* free slots in the CM4 segment queue */

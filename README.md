@@ -80,8 +80,9 @@ SOVR:100;
 `RUN` starts buffered program execution.
 `STATUS` returns program buffer state.
 `RTSTATUS` returns real-time machine state including the firmware version (`VER=1.4.0`),
-the CM4 segment queue (`QF` free slots, `QL` queued segments) and spindle hardware outputs
-(`SPWM` duty permille, `SENA` relay/ENA state).
+the CM4 segment queue (`QF` free slots, `QL` queued segments), spindle hardware outputs
+(`SPWM` duty permille, `SENA` relay/ENA state) and the fault source bitmask
+(`FLT`: bit0 E-stop, bit1..3 driver ALARM X/Y/Z, bit4..6 LIMIT X/Y/Z, bit7 homing).
 `VER;` returns `VER:<version>`.
 See [CHANGELOG.md](CHANGELOG.md) for the release history.
 
@@ -108,7 +109,11 @@ Same-direction queued segments keep a continuous DIR level (no 2 ms DIR setup ga
 | Spindle relay/ENA | PE15 | active high |
 
 Faults are stopped immediately (STEP timers stopped, ENA off, queue cleared, spindle off, homing aborted).
-After the physical input is released, `STOP;` (CM4 `IPC_CMD_STOP`) clears the latched fault.
+Safety inputs are debounced (`SAFETY_DEBOUNCE_SAMPLES = 3` consecutive samples) and the latched
+fault source is reported in `RTSTATUS` as `FLT=<mask>`.
+After the physical input is released (and debounced), `STOP;` (CM4 `IPC_CMD_STOP`) clears the latched fault.
+Physical homing is two-stage: fast seek (10 mm/s) -> coarse back-off (0.25 mm) -> slow re-seek
+(1.25 mm/s) -> final back-off (0.05 mm).
 Wiring and polarity macros are configurable in `config_cm4.h` / `CM4/Core/Inc/main.h`.
 
 Hardware bring-up procedure: [docs/HARDWARE_BRINGUP.md](docs/HARDWARE_BRINGUP.md).

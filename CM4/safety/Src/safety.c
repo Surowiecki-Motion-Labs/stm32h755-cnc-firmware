@@ -9,6 +9,18 @@ typedef struct
     uint16_t pin;
 } safety_pin_t;
 
+typedef enum
+{
+    SAFETY_IN_ESTOP = 0,
+    SAFETY_IN_ALARM_X,
+    SAFETY_IN_ALARM_Y,
+    SAFETY_IN_ALARM_Z,
+    SAFETY_IN_LIMIT_X,
+    SAFETY_IN_LIMIT_Y,
+    SAFETY_IN_LIMIT_Z,
+    SAFETY_IN_COUNT
+} safety_input_id_t;
+
 static const safety_pin_t safety_limit_pins[AXIS_COUNT] =
 {
     [AXIS_X] = { X_LIMIT_GPIO_Port, X_LIMIT_Pin },
@@ -25,6 +37,11 @@ static const safety_pin_t safety_alarm_pins[AXIS_COUNT] =
 
 static safety_t global_safety;
 static uint8_t safety_homing_mode = 0U;
+static uint8_t safety_fault_mask = 0U;
+
+/* Debounced logical input states (0 = inactive, 1 = active) and sample counters. */
+static uint8_t safety_input_stable[SAFETY_IN_COUNT];
+static uint8_t safety_input_counter[SAFETY_IN_COUNT];
 
 static void safety_configure_input(GPIO_TypeDef *port, uint16_t pin)
 {
@@ -36,34 +53,55 @@ static void safety_configure_input(GPIO_TypeDef *port, uint16_t pin)
     HAL_GPIO_Init(port, &init);
 }
 
-static uint8_t safety_pin_is_active(const safety_pin_t *pin_cfg, GPIO_PinState active_state)
+static uint8_t safety_read_active(GPIO_TypeDef *port, uint16_t pin, GPIO_PinState active_state)
 {
-    return ((int)HAL_GPIO_ReadPin(pin_cfg->port, pin_cfg->pin) == (int)active_state) ? 1U : 0U;
+    return ((int)HAL_GPIO_ReadPin(port, pin) == (int)active_state) ? 1U : 0U;
 }
 
 static uint8_t safety_estop_input_active(void)
 {
-    return ((int)HAL_GPIO_ReadPin(SAFETY_ESTOP_PORT, SAFETY_ESTOP_PIN) ==
-            (int)SAFETY_ESTOP_ACTIVE_STATE) ? 1U : 0U;
+    return safety_read_active(SAFETY_ESTOP_PORT,
+                              SAFETY_ESTOP_PIN,
+                              SAFETY_ESTOP_ACTIVE_STATE);
 }
 
-static uint8_t safety_driver_alarm_input_active(void)
+static void safety_debounce_level(safety_input_id_t id, uint8_t raw_active)
 {
-    for (int i = 0; i < AXIS_COUNT; i++)
+    if (raw_active == safety_input_stable[id])
     {
-        if (safety_pin_is_active(&safety_alarm_pins[i], SAFETY_ALARM_ACTIVE_STATE))
-        {
-            return 1U;
-        }
+        safety_input_counter[id] = 0U;
+        return;
     }
 
-    return 0U;
+    if (safety_input_counter[id] < 255U)
+    {
+        safety_input_counter[id]++;
+    }
+
+    if (safety_input_counter[id] >= SAFETY_DEBOUNCE_SAMPLES)
+    {
+        safety_input_stable[id] = raw_active;
+        safety_input_counter[id] = 0U;
+    }
+}
+
+static void safety_update_flags(void)
+{
+    global_safety.is_estop = (safety_fault_mask & SAFETY_FAULT_ESTOP) ? 1U : 0U;
+    global_safety.is_alarm = (safety_fault_mask & (uint8_t)(~SAFETY_FAULT_ESTOP)) ? 1U : 0U;
 }
 
 void safety_init(void)
 {
     global_safety = safety_t_default();
     safety_homing_mode = 0U;
+    safety_fault_mask = 0U;
+
+    for (int i = 0; i < SAFETY_IN_COUNT; i++)
+    {
+        safety_input_stable[i] = 0U;
+        safety_input_counter[i] = 0U;
+    }
 
     safety_configure_input(SAFETY_ESTOP_PORT, SAFETY_ESTOP_PIN);
 
@@ -76,15 +114,46 @@ void safety_init(void)
 
 void safety_run(void)
 {
-    if (safety_estop_input_active())
+    safety_debounce_level(
+        SAFETY_IN_ESTOP,
+        safety_estop_input_active()
+    );
+
+    for (int i = 0; i < AXIS_COUNT; i++)
     {
-        global_safety.is_estop = 1U;
+        safety_debounce_level(
+            (safety_input_id_t)(SAFETY_IN_ALARM_X + i),
+            safety_read_active(safety_alarm_pins[i].port,
+                               safety_alarm_pins[i].pin,
+                               SAFETY_ALARM_ACTIVE_STATE)
+        );
+        safety_debounce_level(
+            (safety_input_id_t)(SAFETY_IN_LIMIT_X + i),
+            safety_read_active(safety_limit_pins[i].port,
+                               safety_limit_pins[i].pin,
+                               SAFETY_LIMIT_ACTIVE_STATE)
+        );
     }
 
-    if (safety_driver_alarm_input_active())
+    if (safety_input_stable[SAFETY_IN_ESTOP])
     {
-        global_safety.is_alarm = 1U;
+        safety_fault_mask |= (uint8_t)SAFETY_FAULT_ESTOP;
     }
+
+    if (safety_input_stable[SAFETY_IN_ALARM_X])
+    {
+        safety_fault_mask |= (uint8_t)SAFETY_FAULT_ALARM_X;
+    }
+    if (safety_input_stable[SAFETY_IN_ALARM_Y])
+    {
+        safety_fault_mask |= (uint8_t)SAFETY_FAULT_ALARM_Y;
+    }
+    if (safety_input_stable[SAFETY_IN_ALARM_Z])
+    {
+        safety_fault_mask |= (uint8_t)SAFETY_FAULT_ALARM_Z;
+    }
+
+    safety_update_flags();
 }
 
 uint8_t safety_get_alarm(void)
@@ -97,22 +166,44 @@ uint8_t safety_get_estop(void)
     return global_safety.is_estop;
 }
 
-void safety_reset(void)
+uint8_t safety_get_fault_mask(void)
 {
-    if (!safety_estop_input_active())
-    {
-        global_safety.is_estop = 0U;
-    }
-
-    if (!safety_driver_alarm_input_active())
-    {
-        global_safety.is_alarm = 0U;
-    }
+    return safety_fault_mask;
 }
 
-void safety_raise_alarm(void)
+void safety_reset(void)
 {
-    global_safety.is_alarm = 1U;
+    if (!safety_input_stable[SAFETY_IN_ESTOP])
+    {
+        safety_fault_mask &= (uint8_t)~SAFETY_FAULT_ESTOP;
+    }
+
+    if (!safety_input_stable[SAFETY_IN_ALARM_X])
+    {
+        safety_fault_mask &= (uint8_t)~SAFETY_FAULT_ALARM_X;
+    }
+    if (!safety_input_stable[SAFETY_IN_ALARM_Y])
+    {
+        safety_fault_mask &= (uint8_t)~SAFETY_FAULT_ALARM_Y;
+    }
+    if (!safety_input_stable[SAFETY_IN_ALARM_Z])
+    {
+        safety_fault_mask &= (uint8_t)~SAFETY_FAULT_ALARM_Z;
+    }
+
+    /* limit and homing faults are event-latched: reset always clears them */
+    safety_fault_mask &= (uint8_t)~(SAFETY_FAULT_LIMIT_X |
+                                    SAFETY_FAULT_LIMIT_Y |
+                                    SAFETY_FAULT_LIMIT_Z |
+                                    SAFETY_FAULT_HOMING);
+
+    safety_update_flags();
+}
+
+void safety_raise_fault(uint8_t fault_bit)
+{
+    safety_fault_mask |= fault_bit;
+    safety_update_flags();
 }
 
 uint8_t safety_get_limit(axis_id_t axis)
@@ -122,7 +213,7 @@ uint8_t safety_get_limit(axis_id_t axis)
         return 0U;
     }
 
-    return safety_pin_is_active(&safety_limit_pins[axis], SAFETY_LIMIT_ACTIVE_STATE);
+    return safety_input_stable[SAFETY_IN_LIMIT_X + (int)axis];
 }
 
 void safety_set_homing_mode(uint8_t active)
