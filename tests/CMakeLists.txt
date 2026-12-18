@@ -51,6 +51,7 @@ add_host_test(test_gcode_parser
 add_host_test(test_motion_cmd_builder
     host/test_motion_cmd_builder.c
     ${REPO_ROOT}/CM7/motion_cmd/Src/motion_cmd_builder.c
+    ${REPO_ROOT}/CM7/motion_cmd/Src/gcode_arc.c
     ${REPO_ROOT}/CM7/machine_state/Src/machine_state.c
     ${REPO_ROOT}/CM7/gcode/Src/gcode_parser.c)
 
@@ -135,6 +136,7 @@ add_host_test(test_app_cm7
     host/mock_hal.c
     ${REPO_ROOT}/CM7/app/Src/app.c
     ${REPO_ROOT}/CM7/motion_cmd/Src/motion_cmd_builder.c
+    ${REPO_ROOT}/CM7/motion_cmd/Src/gcode_arc.c
     ${REPO_ROOT}/CM7/gcode/Src/gcode_parser.c
     ${REPO_ROOT}/CM7/machine_state/Src/machine_state.c
     ${REPO_ROOT}/CM7/program_manager/Src/program_manager.c
