@@ -4,24 +4,6 @@
 #include "main.h"
 #include "config_cm4.h"
 
-#define SPINDLE_DIR_BIT BIT_OF(SPINDLE_DIR_Pin)
-#define SPINDLE_ENA_BIT BIT_OF(SPINDLE_ENA_Pin)
-
-static uint32_t bit_of(uint16_t pin)
-{
-    uint32_t bit = 0U;
-    while (pin > 1U)
-    {
-        pin >>= 1;
-        bit++;
-    }
-    return 1U << bit;
-}
-
-/* macro avoids const initializer issues with bit_of() */
-#define BIT_OF_FUNC bit_of
-#undef SPINDLE_DIR_BIT
-#undef SPINDLE_ENA_BIT
 #define SPINDLE_DIR_BIT (1UL << 14)  /* PE14 */
 #define SPINDLE_ENA_BIT (1UL << 15)  /* PE15 */
 
