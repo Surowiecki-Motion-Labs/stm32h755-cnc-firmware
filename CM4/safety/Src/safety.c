@@ -38,13 +38,13 @@ static void safety_configure_input(GPIO_TypeDef *port, uint16_t pin)
 
 static uint8_t safety_pin_is_active(const safety_pin_t *pin_cfg, GPIO_PinState active_state)
 {
-    return (HAL_GPIO_ReadPin(pin_cfg->port, pin_cfg->pin) == active_state) ? 1U : 0U;
+    return ((int)HAL_GPIO_ReadPin(pin_cfg->port, pin_cfg->pin) == (int)active_state) ? 1U : 0U;
 }
 
 static uint8_t safety_estop_input_active(void)
 {
-    return (HAL_GPIO_ReadPin(SAFETY_ESTOP_PORT, SAFETY_ESTOP_PIN) ==
-            SAFETY_ESTOP_ACTIVE_STATE) ? 1U : 0U;
+    return ((int)HAL_GPIO_ReadPin(SAFETY_ESTOP_PORT, SAFETY_ESTOP_PIN) ==
+            (int)SAFETY_ESTOP_ACTIVE_STATE) ? 1U : 0U;
 }
 
 static uint8_t safety_driver_alarm_input_active(void)
