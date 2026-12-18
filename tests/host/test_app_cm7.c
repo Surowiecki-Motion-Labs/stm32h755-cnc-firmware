@@ -570,6 +570,39 @@ static void stop_and_overrides_survive_busy_mailbox(void)
     CHECK_EQ(app_get_program_state(), APP_PM_IDLE);
 }
 
+static void program_ending_with_modal_line_waits_for_motion_end(void)
+{
+    ipc_command_t com;
+    uint32_t id = 0;
+
+    setup();
+    CHECK_EQ(app_add_line("G1 X100 F1000;").res, APP_RES_OK);
+    CHECK_EQ(app_add_line("G90;").res, APP_RES_OK);
+    CHECK_EQ(app_run_program().res, APP_RES_OK);
+
+    app_run(); /* sends motion line */
+    CHECK_EQ(pop_command(&com, &id), 1);
+    CHECK_EQ(com.type, IPC_CMD_START_SEGMENT);
+    ipc_cm4_ack_command(id, IPC_ACK_OK);
+    g_ipc_mailbox.status.busy = 1;
+    app_run(); /* ACK OK, not last line -> advances to G90 */
+    CHECK_EQ(app_get_program_state(), APP_PM_RUNNING);
+    CHECK_EQ(app_get_program_count(), 1);
+
+    /* trailing modal line must not report IDLE while the machine is moving */
+    app_run();
+    CHECK_EQ(app_get_program_state(), APP_PM_RUNNING);
+    CHECK_EQ(app_get_program_count(), 1);
+    app_run(); /* busy still 1 */
+    CHECK_EQ(app_get_program_state(), APP_PM_RUNNING);
+
+    g_ipc_mailbox.status.busy = 0;
+    app_run();
+    CHECK_EQ(app_get_program_state(), APP_PM_IDLE);
+    CHECK_EQ(app_get_program_count(), 0);
+    CHECK_EQ(app_get_program_index(), 2);
+}
+
 int main(void)
 {
     RUN_TEST(program_with_motion_line_runs_to_completion);
@@ -587,6 +620,7 @@ int main(void)
     RUN_TEST(arc_add_validation_tracks_live_and_queued_state);
     RUN_TEST(pause_waits_for_pending_ack_then_holds_and_resumes);
     RUN_TEST(stop_and_overrides_survive_busy_mailbox);
+    RUN_TEST(program_ending_with_modal_line_waits_for_motion_end);
 
     return test_summary("app_cm7");
 }

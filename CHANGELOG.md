@@ -4,6 +4,17 @@ All notable changes to the STM32H755 CNC firmware are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.6.2] - 2026-12-18
+
+### Fixed
+- CM7 program completion with trailing modal lines: a program ending with a non-IPC
+  modal line after motion (e.g. `G1 X10000 F600;` then `G90;`) reported `STATUS:IDLE`
+  while the move was still executing (`BUSY=1`). The last modal line now waits for
+  `busy == 0` with `program_end_pending` before the program becomes `IDLE`, so
+  `STATUS` stays `RUNNING` with consistent `INDEX`/`COUNT` until motion completes.
+  Found by simulator `test_sim_stress` round 2 (PR #27).
+- Host test `test_app_cm7` extended for trailing modal line completion.
+
 ## [1.6.1] - 2026-12-18
 
 ### Fixed
@@ -161,6 +172,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (USB CDC text protocol, G-code parser, 32-line program buffer, IPC mailbox) and CM4
   (STEP/DIR generator on TIM1/TIM2, logical homing, spindle and RT status).
 
+[1.6.2]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.6.2
 [1.6.1]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.6.1
 [1.6.0]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.6.0
 [1.4.0]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.4.0
