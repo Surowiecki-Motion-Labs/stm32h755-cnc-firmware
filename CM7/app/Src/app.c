@@ -870,6 +870,14 @@ void app_run(void)
     {
         app_set_wait_from_last();
     }
+    else if (pm_get_count() == 1U && st->busy)
+    {
+        /* Last buffered line is modal (G90/G91/F...): keep the program
+           RUNNING until queued motion finishes, otherwise STATUS would report
+           IDLE while the machine is still moving. The modal line has already
+           been applied; consume it when busy drops in program_end_pending. */
+        global_app.program_end_pending = 1;
+    }
     else
     {
         pm_advance();
