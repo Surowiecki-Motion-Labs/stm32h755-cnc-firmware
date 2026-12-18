@@ -75,4 +75,14 @@
 #define HOMING_BACKOFF_STEPS            320U    /* 0.25 mm back-off from switch */
 #define HOMING_MAX_TRAVEL_STEPS         128000U /* 100 mm search travel limit */
 
+/* Spindle hardware outputs (issue #13): TIM3 1 MHz tick, 1 kHz PWM on PA6
+   (0..10 V converter), DIR PE14, relay/ENA PE15 active high. */
+#define SPINDLE_PWM_TIMER_CLOCK_HZ      64000000UL
+#define SPINDLE_PWM_PRESCALER           63U
+#define SPINDLE_PWM_PERIOD_TICKS        1000U
+#define SPINDLE_DIR_CW_STATE            GPIO_PIN_SET
+#define SPINDLE_DIR_CCW_STATE           GPIO_PIN_RESET
+#define SPINDLE_ENA_ACTIVE_STATE        GPIO_PIN_SET
+#define SPINDLE_ENA_INACTIVE_STATE      GPIO_PIN_RESET
+
 #endif /* CONFIG_CM4_H_ */

@@ -21,6 +21,8 @@ typedef struct
     uint32_t gpioe_in;
     uint32_t gpioa_in;
     int gpio_write_calls;
+    int tim_pwm_running;
+    uint32_t pwm_compare;
 
     TIM_HandleTypeDef *irq_handled[16];
     int irq_handled_count;

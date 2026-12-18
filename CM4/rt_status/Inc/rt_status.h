@@ -28,6 +28,8 @@ typedef struct
     int32_t spindle_effective_rpm;
     uint16_t spindle_override_percent;
     uint8_t spindle_dir_cw;
+    uint16_t spindle_pwm_permille; /* hardware PWM duty, 0..1000 (0..100.0 %) */
+    uint8_t spindle_ena;           /* hardware relay/ENA output active */
 
     uint8_t busy;
     uint8_t alarm;
