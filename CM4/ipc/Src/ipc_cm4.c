@@ -86,6 +86,7 @@ void ipc_cm4_push_status(const rt_status_t *status)
     g_ipc_mailbox.status.busy = status->busy;
     g_ipc_mailbox.status.alarm = status->alarm;
     g_ipc_mailbox.status.estop = status->estop;
+    g_ipc_mailbox.status.fault_mask = status->fault_mask;
     g_ipc_mailbox.status.seg_queue_count = status->seg_queue_count;
     g_ipc_mailbox.status.seg_queue_free = status->seg_queue_free;
 

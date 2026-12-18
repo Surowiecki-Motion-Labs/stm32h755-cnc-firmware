@@ -57,6 +57,7 @@
  * Feed values on the wire are steps/s along the major axis (1280 steps/mm). */
 #define STEPS_PER_MM                    1280U
 #define PLANNER_MAX_ACCEL_MM_S2         200000UL
+#define PLANNER_MAX_JERK_MM_S3          1000000000UL
 #define PLANNER_JUNCTION_DEVIATION_UM   10U
 #define X_MAX_FEED_STEPS_S              500000UL
 #define Y_MAX_FEED_STEPS_S              500000UL
@@ -71,8 +72,16 @@
 #define SAFETY_LIMIT_ACTIVE_STATE       GPIO_PIN_RESET
 #define SAFETY_ALARM_ACTIVE_STATE       GPIO_PIN_RESET
 
-#define HOMING_FEED_STEPS_S             6400UL  /* 5 mm/s homing feed */
-#define HOMING_BACKOFF_STEPS            320U    /* 0.25 mm back-off from switch */
+/* Debounce: N consecutive samples must agree before an input changes state. */
+#define SAFETY_DEBOUNCE_SAMPLES         3U
+
+/* Two-stage physical homing: fast seek -> coarse back-off -> slow re-seek ->
+   final back-off. Feeds are in steps/s (10 mm/s / 1.25 mm/s / 5 mm/s). */
+#define HOMING_FAST_FEED_STEPS_S        12800UL
+#define HOMING_SLOW_FEED_STEPS_S        1600UL
+#define HOMING_BACKOFF_FEED_STEPS_S     6400UL
+#define HOMING_BACKOFF_STEPS            320U    /* 0.25 mm coarse back-off */
+#define HOMING_FINAL_BACKOFF_STEPS      64U     /* 0.05 mm final back-off */
 #define HOMING_MAX_TRAVEL_STEPS         128000U /* 100 mm search travel limit */
 
 /* Spindle hardware outputs (issue #13): TIM3 1 MHz tick, 1 kHz PWM on PA6

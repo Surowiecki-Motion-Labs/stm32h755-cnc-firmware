@@ -110,7 +110,7 @@ static void rejects_syntax_errors(void)
 
     CHECK_EQ(parse_line("G1 X10", &cmd), PARSE_MISSING_END);
     CHECK_EQ(parse_line(";", &cmd), PARSE_EMPTY);
-    CHECK_EQ(parse_line("G2 X10;", &cmd), PARSE_UNSUPPORTED);
+    CHECK_EQ(parse_line("G4 X10;", &cmd), PARSE_UNSUPPORTED);
     CHECK_EQ(parse_line("G1 X10 X20;", &cmd), PARSE_DUPLICATE_PARAM);
     CHECK_EQ(parse_line("G1 X10 F100 F200;", &cmd), PARSE_DUPLICATE_PARAM);
     CHECK_EQ(parse_line("G1 Xabc;", &cmd), PARSE_INVALID_NUMBER);
@@ -118,6 +118,36 @@ static void rejects_syntax_errors(void)
     CHECK_EQ(parse_line("G1 K10;", &cmd), PARSE_INVALID);
     CHECK_EQ(parse_line("G1 X10 G0 Y5;", &cmd), PARSE_UNSUPPORTED);
     CHECK_EQ(parse_line("M3 M5;", &cmd), PARSE_UNSUPPORTED);
+}
+
+static void parses_arcs_with_ij(void)
+{
+    g_cmd_t cmd;
+
+    CHECK_EQ(parse_line("G2 X1000 Y0 I500 J-250 F600;", &cmd), PARSE_OK);
+    CHECK(cmd.has_motion_code);
+    CHECK_EQ(cmd.motion_code, G_MOTION_G2);
+    CHECK(cmd.param.has_x);
+    CHECK_EQ(cmd.param.x_um, 1000);
+    CHECK(cmd.param.has_y);
+    CHECK_EQ(cmd.param.y_um, 0);
+    CHECK(cmd.param.has_i);
+    CHECK_EQ(cmd.param.i_um, 500);
+    CHECK(cmd.param.has_j);
+    CHECK_EQ(cmd.param.j_um, -250);
+    CHECK(cmd.param.has_f);
+    CHECK_EQ(cmd.param.f, 600);
+    CHECK(!cmd.param.has_z);
+
+    /* full circle without X/Y and with lowercase params */
+    CHECK_EQ(parse_line("g3 i-1000 j0 f600;", &cmd), PARSE_OK);
+    CHECK_EQ(cmd.motion_code, G_MOTION_G3);
+    CHECK(!cmd.param.has_x);
+    CHECK(!cmd.param.has_y);
+    CHECK(cmd.param.has_i);
+    CHECK_EQ(cmd.param.i_um, -1000);
+    CHECK(cmd.param.has_j);
+    CHECK_EQ(cmd.param.j_um, 0);
 }
 
 static void rejects_invalid_parameter_combinations(void)
@@ -132,6 +162,16 @@ static void rejects_invalid_parameter_combinations(void)
     CHECK_EQ(parse_line("M5 S100;", &cmd), PARSE_INVALID_PARAM_FOR_CMD);
     CHECK_EQ(parse_line("S100 X10;", &cmd), PARSE_INVALID_PARAM_FOR_CMD);
     CHECK_EQ(parse_line("G90 S100;", &cmd), PARSE_INVALID_PARAM_FOR_CMD);
+
+    /* arc validation: I/J required for G2/G3, zero radius rejected */
+    CHECK_EQ(parse_line("G2 X10;", &cmd), PARSE_INVALID_PARAM_FOR_CMD);
+    CHECK_EQ(parse_line("G3 X10 F100;", &cmd), PARSE_INVALID_PARAM_FOR_CMD);
+    CHECK_EQ(parse_line("G2 X10 I0 J0 F100;", &cmd), PARSE_INVALID_PARAM_FOR_CMD);
+    CHECK_EQ(parse_line("G2 X10 I10 J0 Z5 F100;", &cmd), PARSE_INVALID_PARAM_FOR_CMD);
+    CHECK_EQ(parse_line("G2 X10 I10 J0 S100 F100;", &cmd), PARSE_INVALID_PARAM_FOR_CMD);
+    CHECK_EQ(parse_line("G1 X10 I5 J0 F100;", &cmd), PARSE_INVALID_PARAM_FOR_CMD);
+    CHECK_EQ(parse_line("G28 I10 J0;", &cmd), PARSE_INVALID_PARAM_FOR_CMD);
+    CHECK_EQ(parse_line("G2 X10 I10 I20 J0 F100;", &cmd), PARSE_DUPLICATE_PARAM);
 }
 
 static void rejects_null_input(void)
@@ -150,6 +190,7 @@ int main(void)
     RUN_TEST(parses_position_modes);
     RUN_TEST(parses_homing_with_axis_selection);
     RUN_TEST(parses_spindle_commands);
+    RUN_TEST(parses_arcs_with_ij);
     RUN_TEST(rejects_syntax_errors);
     RUN_TEST(rejects_invalid_parameter_combinations);
     RUN_TEST(rejects_null_input);

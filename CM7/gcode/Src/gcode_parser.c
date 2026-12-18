@@ -83,6 +83,20 @@ static g_parse_result_t set_gcode(g_cmd_t *cmd, int number)
             cmd->motion_code = G_MOTION_G1;
             return PARSE_OK;
 
+        case 2:
+            if (cmd->has_motion_code)
+                return PARSE_UNSUPPORTED;
+            cmd->has_motion_code = 1;
+            cmd->motion_code = G_MOTION_G2;
+            return PARSE_OK;
+
+        case 3:
+            if (cmd->has_motion_code)
+                return PARSE_UNSUPPORTED;
+            cmd->has_motion_code = 1;
+            cmd->motion_code = G_MOTION_G3;
+            return PARSE_OK;
+
         case 28:
             if (cmd->has_motion_code)
                 return PARSE_UNSUPPORTED;
@@ -243,6 +257,40 @@ static g_parse_result_t parse_number_param(g_cmd_t *cmd, char param_letter, cons
     }
 }
 
+static g_parse_result_t parse_ij_param(g_cmd_t *cmd, char param_letter, const char *line, int *i)
+{
+    g_parse_result_t result;
+    int32_t value = 0;
+
+    (*i)++;
+
+    result = read_signed_int(line, i, &value);
+    if (result != PARSE_OK)
+    {
+        return result;
+    }
+
+    if (param_letter == 'I')
+    {
+        if (cmd->param.has_i)
+            return PARSE_DUPLICATE_PARAM;
+        cmd->param.has_i = 1;
+        cmd->param.i_um = value;
+        return PARSE_OK;
+    }
+
+    if (param_letter == 'J')
+    {
+        if (cmd->param.has_j)
+            return PARSE_DUPLICATE_PARAM;
+        cmd->param.has_j = 1;
+        cmd->param.j_um = value;
+        return PARSE_OK;
+    }
+
+    return PARSE_INVALID;
+}
+
 static g_parse_result_t gcode_parse_param(g_cmd_t *cmd, char param_letter, const char *line, int *i)
 {
     switch (param_letter)
@@ -251,6 +299,10 @@ static g_parse_result_t gcode_parse_param(g_cmd_t *cmd, char param_letter, const
         case 'Y':
         case 'Z':
             return parse_xyz_param(cmd, param_letter, line, i);
+
+        case 'I':
+        case 'J':
+            return parse_ij_param(cmd, param_letter, line, i);
 
         case 'F':
         case 'S':
@@ -278,9 +330,28 @@ static g_parse_result_t validate_cmd(const g_cmd_t *cmd)
             case G_MOTION_G0:
             case G_MOTION_G1:
                 if (cmd->param.has_s ||
+                    cmd->param.has_i ||
+                    cmd->param.has_j ||
                     cmd->param.axis_select_x ||
                     cmd->param.axis_select_y ||
                     cmd->param.axis_select_z)
+                {
+                    return PARSE_INVALID_PARAM_FOR_CMD;
+                }
+                break;
+
+            case G_MOTION_G2:
+            case G_MOTION_G3:
+                if (cmd->param.has_z ||
+                    cmd->param.has_s ||
+                    cmd->param.axis_select_x ||
+                    cmd->param.axis_select_y ||
+                    cmd->param.axis_select_z)
+                {
+                    return PARSE_INVALID_PARAM_FOR_CMD;
+                }
+                if ((!cmd->param.has_i && !cmd->param.has_j) ||
+                    (cmd->param.i_um == 0 && cmd->param.j_um == 0))
                 {
                     return PARSE_INVALID_PARAM_FOR_CMD;
                 }
@@ -290,6 +361,8 @@ static g_parse_result_t validate_cmd(const g_cmd_t *cmd)
                 if (cmd->param.has_x ||
                     cmd->param.has_y ||
                     cmd->param.has_z ||
+                    cmd->param.has_i ||
+                    cmd->param.has_j ||
                     cmd->param.has_f ||
                     cmd->param.has_s)
                 {
@@ -344,6 +417,8 @@ static g_parse_result_t validate_cmd(const g_cmd_t *cmd)
         if (cmd->param.has_x ||
             cmd->param.has_y ||
             cmd->param.has_z ||
+            cmd->param.has_i ||
+            cmd->param.has_j ||
             cmd->param.has_f ||
             cmd->param.axis_select_x ||
             cmd->param.axis_select_y ||
@@ -419,6 +494,7 @@ g_parse_result_t parse_line(const char *line, g_cmd_t *out_cmd)
         }
 
         if (c == 'X' || c == 'Y' || c == 'Z' ||
+            c == 'I' || c == 'J' ||
             c == 'F' || c == 'S')
         {
             result = gcode_parse_param(&cmd, c, line, &i);

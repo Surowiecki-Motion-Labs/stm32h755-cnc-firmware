@@ -51,6 +51,11 @@ uint32_t planner_accel_steps_s2(void)
     return (uint32_t)(PLANNER_MAX_ACCEL_MM_S2 * STEPS_PER_MM);
 }
 
+uint64_t planner_jerk_steps_s3(void)
+{
+    return (uint64_t)PLANNER_MAX_JERK_MM_S3 * (uint64_t)STEPS_PER_MM;
+}
+
 static uint32_t planner_abs_i32(int32_t v)
 {
     return (v >= 0) ? (uint32_t)v : (uint32_t)(-v);

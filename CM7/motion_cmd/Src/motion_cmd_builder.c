@@ -1,4 +1,5 @@
 #include "motion_cmd_builder.h"
+#include "gcode_arc.h"
 #include "axis_t.h"
 #include "config.h"
 #include "config_cm7.h"
@@ -363,6 +364,106 @@ static cmd_build_result_t build_spindle_speed_only(const g_cmd_t *gcmd,
 
     set_error(out_error, CMD_B_ERR_NONE);
     return CMD_NO_IPC;
+}
+
+cmd_build_result_t motion_cmd_build_arc(const g_cmd_t *gcmd,
+                                        m_state_t *state,
+                                        gcode_arc_plan_t *out_plan,
+                                        cmd_build_error_t *out_error)
+{
+    int32_t cur_x;
+    int32_t cur_y;
+    int32_t cur_z;
+    int32_t dst_x;
+    int32_t dst_y;
+    uint32_t feed_mm_min;
+    uint32_t feed_steps_s;
+    m_pos_mode_t pos_mode;
+    gcode_arc_result_t arc_res;
+
+    if (gcmd == 0 || state == 0 || out_plan == 0)
+    {
+        set_error(out_error, CMD_B_ERR_NULL);
+        return CMD_BUILD_ERR;
+    }
+
+    if (!gcmd->has_motion_code ||
+        (gcmd->motion_code != G_MOTION_G2 && gcmd->motion_code != G_MOTION_G3) ||
+        gcmd->param.has_z)
+    {
+        set_error(out_error, CMD_B_ERR_UNSUPP);
+        return CMD_BUILD_ERR;
+    }
+
+    pos_mode = get_effective_pos_mode(gcmd, state);
+    m_state_get_pos(state, &cur_x, &cur_y, &cur_z);
+    dst_x = cur_x;
+    dst_y = cur_y;
+
+    if (gcmd->param.has_f)
+    {
+        m_state_set_feed(state, gcmd->param.f);
+        feed_mm_min = (uint32_t)gcmd->param.f;
+    }
+    else
+    {
+        if (!m_state_has_feed(state))
+        {
+            set_error(out_error, CMD_B_ERR_NO_FEED);
+            return CMD_BUILD_ERR;
+        }
+        feed_mm_min = (uint32_t)m_state_get_feed(state);
+    }
+
+    if (pos_mode == M_POS_ABS)
+    {
+        if (gcmd->param.has_x)
+        {
+            dst_x = gcmd->param.x_um;
+        }
+        if (gcmd->param.has_y)
+        {
+            dst_y = gcmd->param.y_um;
+        }
+    }
+    else
+    {
+        if (gcmd->param.has_x)
+        {
+            dst_x = cur_x + gcmd->param.x_um;
+        }
+        if (gcmd->param.has_y)
+        {
+            dst_y = cur_y + gcmd->param.y_um;
+        }
+    }
+
+    feed_steps_s = feed_mm_min_to_steps_s(AXIS_X, feed_mm_min);
+
+    arc_res = gcode_arc_plan(
+        um_to_steps(AXIS_X, cur_x),
+        um_to_steps(AXIS_Y, cur_y),
+        um_to_steps(AXIS_X, dst_x),
+        um_to_steps(AXIS_Y, dst_y),
+        um_to_steps(AXIS_X, gcmd->param.i_um),
+        um_to_steps(AXIS_Y, gcmd->param.j_um),
+        (gcmd->motion_code == G_MOTION_G2) ? 1U : 0U,
+        feed_steps_s,
+        um_to_steps(AXIS_Z, cur_z),
+        out_plan
+    );
+
+    if (arc_res != ARC_OK || out_plan->count == 0U)
+    {
+        set_error(out_error, CMD_B_ERR_GEOMETRY);
+        return CMD_BUILD_ERR;
+    }
+
+    m_state_set_pos(state, dst_x, dst_y, cur_z);
+    apply_pos_mode_if_present(gcmd, state);
+    set_error(out_error, CMD_B_ERR_NONE);
+
+    return CMD_WITH_IPC;
 }
 
 cmd_build_result_t motion_cmd_build(const g_cmd_t *gcmd,

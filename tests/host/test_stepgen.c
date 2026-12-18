@@ -1,6 +1,7 @@
 #include "test_util.h"
 #include "mock_hal.h"
 #include "stepgen.h"
+#include "motion_planner.h"
 #include "axis.h"
 #include "safety.h"
 #include "config.h"
@@ -37,6 +38,15 @@ static void setup(void)
     axis_init();
     safety_init();
     sg_init();
+}
+
+static void set_input(GPIO_TypeDef *port, uint16_t pin, int level)
+{
+    mock_hal_set_input(port, pin, level);
+    for (int i = 0; i < (int)SAFETY_DEBOUNCE_SAMPLES; i++)
+    {
+        safety_run();
+    }
 }
 
 static m_segment_t make_segment(int32_t x, int32_t y, int32_t z, uint32_t feed)
@@ -705,15 +715,17 @@ static void limit_switch_blocks_motion_into_limit(void)
 
     /* limit already active: negative move is rejected at start */
     setup();
-    mock_hal_set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 0);
+    set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 0);
     CHECK_EQ(sg_start(&neg), 0);
     CHECK_EQ(sg_is_busy(), 0);
     CHECK_EQ(safety_get_alarm(), 1);
+    CHECK_EQ(safety_get_fault_mask(), (uint8_t)SAFETY_FAULT_LIMIT_X);
     CHECK_EQ(mock_hal.tim_start_calls[0], 0);
 
-    mock_hal_set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 1);
+    set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 1);
     safety_reset();
     CHECK_EQ(safety_get_alarm(), 0);
+    CHECK_EQ(safety_get_fault_mask(), 0);
 
     /* mid-move hit: next tick trips, no pulse is emitted, ENA disabled */
     setup();
@@ -723,9 +735,10 @@ static void limit_switch_blocks_motion_into_limit(void)
     tick_tim1();
     tick_tim2();
     CHECK_EQ(axis_get_pos(AXIS_X), -2);
-    mock_hal_set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 0);
+    set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 0);
     tick_tim1();
     CHECK_EQ(safety_get_alarm(), 1);
+    CHECK_EQ(safety_get_fault_mask(), (uint8_t)SAFETY_FAULT_LIMIT_X);
     CHECK_EQ(sg_is_busy(), 0);
     CHECK_EQ(mock_hal.tim_running[0], 0);
     CHECK_EQ(mock_hal.gpioe_out & ENA_BIT, ENA_BIT);
@@ -733,7 +746,7 @@ static void limit_switch_blocks_motion_into_limit(void)
 
     /* moving away (positive) is allowed even with the limit active */
     setup();
-    mock_hal_set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 0);
+    set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 0);
     CHECK_EQ(start_and_settle(&pos), 1);
     tick_tim1();
     tick_tim2();
@@ -742,7 +755,7 @@ static void limit_switch_blocks_motion_into_limit(void)
 
     /* homing mode bypasses the limit guard (homing watches the switch itself) */
     setup();
-    mock_hal_set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 0);
+    set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 0);
     safety_set_homing_mode(1);
     CHECK_EQ(start_and_settle(&neg), 1);
     tick_tim1();
@@ -779,6 +792,68 @@ static void stop_aborts_motion_and_disables_drivers(void)
     CHECK_EQ(sg_get_effective_feed_hz(), 0);
 }
 
+/*
+ * Issue #44: jerk-limited S-curve profile. Acceleration starts at zero and
+ * ramps up within the jerk limit (the first v^2 increment is clearly smaller
+ * than the maximum acceleration increment), the middle reaches cruise feed,
+ * deceleration starts smoothly near the end, positions stay exact and no
+ * step exceeds the acceleration limit.
+ */
+static void s_curve_ramps_acceleration_with_jerk_limit(void)
+{
+    m_segment_t seg = make_segment(900, 0, 0, 256000);
+    uint32_t speed[900];
+    int64_t dv2[899];
+    int64_t max_dv2 = 0;
+    const int64_t two_a = 2LL * (int64_t)planner_accel_steps_s2();
+
+    setup();
+    CHECK_EQ(start_and_settle(&seg), 1);
+    CHECK(sg_get_current_speed_hz() < 256000U);
+    CHECK(mock_hal.tim_arr[0] > 3U);
+
+    speed[0] = sg_get_current_speed_hz();
+    for (int i = 0; i < 899; i++)
+    {
+        tick_tim1();
+        tick_tim2();
+        speed[i + 1] = sg_get_current_speed_hz();
+    }
+    tick_tim1();
+    tick_tim2();
+    CHECK_EQ(sg_is_busy(), 0);
+    CHECK_EQ(axis_get_pos(AXIS_X), 900);
+
+    for (int i = 0; i < 899; i++)
+    {
+        const int64_t v0 = (int64_t)speed[i];
+        const int64_t v1 = (int64_t)speed[i + 1];
+
+        CHECK(speed[i + 1] > 0U);
+        dv2[i] = (v1 * v1) - (v0 * v0);
+        /* speed is reported as integer sqrt(v^2), allow the rounding error */
+        CHECK(dv2[i] <= two_a + 600000LL);
+        CHECK(dv2[i] >= -two_a - 600000LL);
+        if (dv2[i] > max_dv2)
+        {
+            max_dv2 = dv2[i];
+        }
+    }
+
+    CHECK(max_dv2 > 0);
+    /* jerk-limited start: first v^2 increment is much smaller than max */
+    CHECK(dv2[0] > 0);
+    CHECK(dv2[0] * 2LL < max_dv2);
+    CHECK(dv2[10] > dv2[0]);
+
+    /* cruise feed is reached in the middle of the segment */
+    CHECK(speed[450] >= 255000U && speed[450] <= 256000U);
+
+    /* final steps decelerate: speed at the end is well below cruise */
+    CHECK(speed[899] < 20000U);
+    CHECK(dv2[898] < 0);
+}
+
 int main(void)
 {
     RUN_TEST(init_sets_safe_outputs);
@@ -801,6 +876,7 @@ int main(void)
     RUN_TEST(ramp_accelerates_to_feed_and_decelerates_at_end);
     RUN_TEST(planned_start_respects_entry_and_exit_speeds);
     RUN_TEST(limit_switch_blocks_motion_into_limit);
+    RUN_TEST(s_curve_ramps_acceleration_with_jerk_limit);
     RUN_TEST(stop_aborts_motion_and_disables_drivers);
 
     return test_summary("stepgen");

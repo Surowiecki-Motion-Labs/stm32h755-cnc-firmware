@@ -79,9 +79,10 @@ SOVR:100;
 `ADD` stores a line in the program buffer.
 `RUN` starts buffered program execution.
 `STATUS` returns program buffer state.
-`RTSTATUS` returns real-time machine state including the firmware version (`VER=1.4.0`),
-the CM4 segment queue (`QF` free slots, `QL` queued segments) and spindle hardware outputs
-(`SPWM` duty permille, `SENA` relay/ENA state).
+`RTSTATUS` returns real-time machine state including the firmware version (`VER=1.6.0`),
+the CM4 segment queue (`QF` free slots, `QL` queued segments), spindle hardware outputs
+(`SPWM` duty permille, `SENA` relay/ENA state) and the fault source bitmask
+(`FLT`: bit0 E-stop, bit1..3 driver ALARM X/Y/Z, bit4..6 LIMIT X/Y/Z, bit7 homing).
 `VER;` returns `VER:<version>`.
 See [CHANGELOG.md](CHANGELOG.md) for the release history.
 
@@ -92,8 +93,10 @@ TIM1 defines the step timing and TIM2 controls the STEP pulse width.
 For multi-axis moves, the step generator selects the major axis and distributes steps on the remaining axes using a Bresenham-like interpolation method.
 
 Segments are queued (`SEGMENT_QUEUE_LEN = 8`) and executed back-to-back.
-The motion planner computes trapezoidal acceleration/deceleration ramps, scales the feed override smoothly, applies per-axis speed limits and chooses junction speeds with a backward lookahead pass over the queue (GRBL-style junction deviation).
+The motion planner computes jerk-limited S-curve acceleration/deceleration ramps (`PLANNER_MAX_ACCEL_MM_S2`, `PLANNER_MAX_JERK_MM_S3`), scales the feed override smoothly, applies per-axis speed limits and chooses junction speeds with a backward lookahead pass over the queue (GRBL-style junction deviation).
 Same-direction queued segments keep a continuous DIR level (no 2 ms DIR setup gap); a direction change still waits for the DIR setup time.
+
+`G2`/`G3` arcs in the XY plane use `I`/`J` center offsets (relative to the start point, in the same units as `X`/`Y`). The CM7 expands each arc into up to `ARC_MAX_SEGMENTS` (128) linear chords within `ARC_CHORD_TOLERANCE_STEPS` (1 step), keeps tangential speed constant by scaling each chord feed with `major_steps / chord_length`, and dispatches the chords through the normal pipelined IPC path. Full circles are supported by repeating the start point (`G2 X.. Y.. I.. J..`).
 
 ## Hardware I/O (CM4)
 
@@ -108,7 +111,11 @@ Same-direction queued segments keep a continuous DIR level (no 2 ms DIR setup ga
 | Spindle relay/ENA | PE15 | active high |
 
 Faults are stopped immediately (STEP timers stopped, ENA off, queue cleared, spindle off, homing aborted).
-After the physical input is released, `STOP;` (CM4 `IPC_CMD_STOP`) clears the latched fault.
+Safety inputs are debounced (`SAFETY_DEBOUNCE_SAMPLES = 3` consecutive samples) and the latched
+fault source is reported in `RTSTATUS` as `FLT=<mask>`.
+After the physical input is released (and debounced), `STOP;` (CM4 `IPC_CMD_STOP`) clears the latched fault.
+Physical homing is two-stage: fast seek (10 mm/s) -> coarse back-off (0.25 mm) -> slow re-seek
+(1.25 mm/s) -> final back-off (0.05 mm).
 Wiring and polarity macros are configurable in `config_cm4.h` / `CM4/Core/Inc/main.h`.
 
 Hardware bring-up procedure: [docs/HARDWARE_BRINGUP.md](docs/HARDWARE_BRINGUP.md).

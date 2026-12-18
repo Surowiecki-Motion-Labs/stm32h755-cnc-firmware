@@ -45,11 +45,13 @@ peryferiami; w razie zmiany popraw `CM4/Core/Inc/main.h`, `config_cm4.h`,
 
 ## 4. Wejścia safety (bez ruchu)
 
-- [ ] Po resecie: `RTSTATUS` → `ALARM=0;ESTOP=0`.
-- [ ] Załącz E-stop → `ESTOP=1` (zatrzask), `BUSY=0`, ENA off; po zwolnieniu nadal `ESTOP=1`.
-- [ ] `STOP;` po zwolnieniu E-stop → `ESTOP=0`, `STATUS:IDLE`.
-- [ ] E-stop nadal wciśnięty + `STOP;` → `ESTOP=1` (nie kasuje aktywnego faultu).
-- [ ] Każdy ALARM drivera (X/Y/Z) → `ALARM=1`; po zwolnieniu i `STOP;` → `ALARM=0`.
+- [ ] Po resecie: `RTSTATUS` → `ALARM=0;ESTOP=0;FLT=0`.
+- [ ] Krótki glitch (< 3 próbek) na E-stop/krańcówce jest filtrowany; stabilne zwarcie ≥ 3 próbki zadziała.
+- [ ] Załącz E-stop → `ESTOP=1;FLT=1` (zatrzask), `BUSY=0`, ENA off; po zwolnieniu nadal `ESTOP=1`.
+- [ ] `STOP;` po zwolnieniu E-stop → `ESTOP=0;FLT=0`, `STATUS:IDLE`.
+- [ ] E-stop nadal wciśnięty + `STOP;` → `ESTOP=1;FLT=1` (nie kasuje aktywnego faultu).
+- [ ] Każdy ALARM drivera (X/Y/Z) → `ALARM=1;FLT=2/4/8`; po zwolnieniu i `STOP;` → `ALARM=0;FLT=0`.
+- [ ] Krańcówka podczas ruchu → `ALARM=1;FLT=16/32/64`; timeout homingu → `FLT=128`.
 - [ ] Krańcówki X/Y/Z: ręczne naciśnięcie zmienia stan odczytu (test przez homing lub diagnostykę).
 
 ## 5. Wrzeciono (bez narzędzia)
@@ -66,9 +68,10 @@ peryferiami; w razie zmiany popraw `CM4/Core/Inc/main.h`, `config_cm4.h`,
 
 - [ ] Pierwszy ruch ostrzega 500 ms settle + 2 ms DIR; sprawdź kierunki X/Y/Z na małym jogu.
 - [ ] Szerokość impulsu STEP ~10 µs (przy F6000 może być ograniczona okresem ~8 µs).
-- [ ] Homing X (G28): jedzie w stronę ujemną do krańcówki, zatrzymuje się, cofa ~0.25 mm, ustawia `HOMED=1`, pozycja = offset.
+- [ ] Homing X (G28) — dwubiegowy: szybki seek (10 mm/s) do krańcówki → back-off 0,25 mm → wolny re-seek (1,25 mm/s) → finalny back-off 0,05 mm; `HOMED=1`, pozycja = offset.
+- [ ] Porównaj czasy/ARR faz: szybki seek ~12800 steps/s, wolny ~1600 steps/s, back-off ~6400 steps/s.
 - [ ] Homing Y/Z oraz `homing_start_selected` (jeśli używane) — sekwencyjnie, `BUSY=1` widoczne w RTSTATUS.
-- [ ] Brak krańcówki → po `HOMING_MAX_TRAVEL_STEPS` (100 mm) `ALARM=1`, `HOMED=0`; recovery przez `STOP;`.
+- [ ] Brak krańcówki → po `HOMING_MAX_TRAVEL_STEPS` (100 mm) `ALARM=1;FLT=128`, `HOMED=0`; recovery przez `STOP;`.
 - [ ] G28 w programie (`ADD:G28; ADD:G1 ...; RUN;`) czeka na zakończenie ruchu i wykonuje homing.
 - [ ] Ruch w stronę aktywnej krańcówki (normalny G1) → odrzucony/stop + `ALARM=1`, ENA off; ruch w drugą stronę dozwolony.
 - [ ] E-stop w trakcie ruchu → STEP zatrzymany, ENA off, kolejka wyczyszczona, `STATUS:ERROR`; po zwolnieniu `STOP;` i ponowny ruch działa.
@@ -81,8 +84,8 @@ peryferiami; w razie zmiany popraw `CM4/Core/Inc/main.h`, `config_cm4.h`,
   (zwarcie do GND). Dla styków NC (bezpiecznych przy zerwaniu przewodu) użyj przekaźnika
   bezpieczeństwa z wyjściem zwierającym do GND przy zadziałaniu **albo** zmień
   `SAFETY_ESTOP_ACTIVE_STATE` na `GPIO_PIN_SET` i podłącz styk NC PE3–GND (normalnie niski, zadziałanie/zerwanie → wysoki).
-- **Brak debounce:** `safety_run()` czyta wejścia bez filtrowania; na płytce dodaj RC/filtr
-  sprzętowy lub w kolejnej iteracji filtr programowy (kilka próbek).
+- **Debounce:** programowy filtr 3 kolejnych próbek (`SAFETY_DEBOUNCE_SAMPLES`);
+  na płytce nadal zalecany RC/filtr sprzętowy na przewodach krańcówek i E-stop.
 - **Krańcówka jako limit tylko w kierunku ujemnym:** pojedyncza krańcówka na oś pełni rolę
   home/min; ruch dodatni nie jest limitowany (brak krańcówek max).
 - **Clock TIM3:** założono 64 MHz timer kernel (PSC=63 → 1 MHz, ARR=999 → 1 kHz). Zmierz
