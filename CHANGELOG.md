@@ -4,6 +4,19 @@ All notable changes to the STM32H755 CNC firmware are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.6.3] - 2026-12-18
+
+### Fixed
+- CM7 modal position after `G28` homing: `build_home()` did not reset the CM7 modal
+  coordinates for homed axes, while CM4 homing resets the axis position to the home
+  offsets (0). After moving to X=1000 um, `G28; G91; G1 X500` executed 1920 steps
+  (1500 um) instead of 640 steps (500 um); subsequent arcs were affected the same way.
+  `build_home()` now applies `X/Y/Z_HOME_OFFSET_UM` to all axes (`G28;`) or the selected
+  axes (`G28 X/Y/Z`) in the modal state (both validation and execution). Found by
+  simulator `test_sim_stress` round 3 (PR #29).
+- Host test `test_motion_cmd_builder` extended for `G28;` / `G28 Y;` followed by
+  incremental moves.
+
 ## [1.6.2] - 2026-12-18
 
 ### Fixed
@@ -172,6 +185,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (USB CDC text protocol, G-code parser, 32-line program buffer, IPC mailbox) and CM4
   (STEP/DIR generator on TIM1/TIM2, logical homing, spindle and RT status).
 
+[1.6.3]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.6.3
 [1.6.2]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.6.2
 [1.6.1]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.6.1
 [1.6.0]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.6.0
