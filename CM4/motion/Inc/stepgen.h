@@ -24,6 +24,10 @@ void sg_set_exit_speed(uint32_t exit_speed_hz);
 
 void sg_stop(void);
 
+/* Stops the active segment but keeps the drivers enabled (used by homing to
+   stop on the limit switch and immediately back off). */
+void sg_stop_keep_enable(void);
+
 uint8_t sg_hold(void);
 uint8_t sg_resume(void);
 

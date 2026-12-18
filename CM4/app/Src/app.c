@@ -24,6 +24,12 @@ static void app_handle_ipc_command(void)
     {
         case IPC_CMD_START_SEGMENT:
         {
+            if (homing_is_busy())
+            {
+                result = IPC_ACK_BUSY; /* wait for homing to finish */
+                break;
+            }
+
             const m_exec_result_t exec_res = m_exec_submit(&com.segment);
 
             if (exec_res == M_EXEC_FULL)
@@ -43,7 +49,9 @@ static void app_handle_ipc_command(void)
 
         case IPC_CMD_STOP:
             m_exec_stop();
+            homing_abort();
             spindle_stop();
+            safety_reset();
             break;
 
         case IPC_CMD_HOLD:
@@ -51,6 +59,11 @@ static void app_handle_ipc_command(void)
             break;
 
         case IPC_CMD_RESUME:
+            if (safety_get_estop() || safety_get_alarm())
+            {
+                result = IPC_ACK_REJECTED;
+                break;
+            }
             m_exec_resume();
             break;
 
@@ -80,6 +93,11 @@ static void app_handle_ipc_command(void)
             break;
 
         case IPC_CMD_SPINDLE_SET:
+            if (safety_get_estop() || safety_get_alarm())
+            {
+                result = IPC_ACK_REJECTED;
+                break;
+            }
             /* ordering-sensitive w.r.t. queued motion (e.g. M3 after a move) */
             if (m_exec_is_busy())
             {
@@ -90,7 +108,7 @@ static void app_handle_ipc_command(void)
             break;
 
         case IPC_CMD_SPINDLE_STOP:
-            if (m_exec_is_busy())
+            if (m_exec_is_busy() && !safety_get_estop() && !safety_get_alarm())
             {
                 result = IPC_ACK_BUSY;
                 break;
@@ -130,10 +148,19 @@ void app_run(void)
     const rt_status_t *cur;
     rt_status_t st;
 
+    safety_run();
+
+    if (safety_get_estop() || safety_get_alarm())
+    {
+        /* fault state: stop all motion/queue/homing/spindle and disable drivers */
+        m_exec_stop();
+        homing_abort();
+        spindle_stop();
+    }
+
     ipc_cm4_poll();
     app_handle_ipc_command();
 
-    safety_run();
     homing_run();
     m_exec_run();
 

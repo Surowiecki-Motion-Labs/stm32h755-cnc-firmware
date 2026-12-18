@@ -62,4 +62,17 @@
 #define Y_MAX_FEED_STEPS_S              500000UL
 #define Z_MAX_FEED_STEPS_S              200000UL
 
+/* Safety inputs + physical homing (issue #12). All safety inputs use internal
+   pull-up and are active-low (switch/relay contact to GND); change the active
+   state macros if the wiring is inverted. */
+#define SAFETY_ESTOP_PORT               ESTOP_GPIO_Port
+#define SAFETY_ESTOP_PIN                ESTOP_Pin
+#define SAFETY_ESTOP_ACTIVE_STATE       GPIO_PIN_RESET
+#define SAFETY_LIMIT_ACTIVE_STATE       GPIO_PIN_RESET
+#define SAFETY_ALARM_ACTIVE_STATE       GPIO_PIN_RESET
+
+#define HOMING_FEED_STEPS_S             6400UL  /* 5 mm/s homing feed */
+#define HOMING_BACKOFF_STEPS            320U    /* 0.25 mm back-off from switch */
+#define HOMING_MAX_TRAVEL_STEPS         128000U /* 100 mm search travel limit */
+
 #endif /* CONFIG_CM4_H_ */
