@@ -7,9 +7,11 @@ GPIO_TypeDef mock_gpioe = { 1 };
 
 TIM_TypeDef mock_tim1_instance = { 1 };
 TIM_TypeDef mock_tim2_instance = { 2 };
+TIM_TypeDef mock_tim3_instance = { 3 };
 
 TIM_HandleTypeDef htim1 = { &mock_tim1_instance };
 TIM_HandleTypeDef htim2 = { &mock_tim2_instance };
+TIM_HandleTypeDef htim3 = { &mock_tim3_instance };
 
 mock_hal_state_t mock_hal;
 
@@ -22,6 +24,7 @@ void mock_hal_reset(void)
 
     htim1.Instance = &mock_tim1_instance;
     htim2.Instance = &mock_tim2_instance;
+    htim3.Instance = &mock_tim3_instance;
 }
 
 void mock_hal_set_input(GPIO_TypeDef *GPIOx, uint16_t pin, int level)
@@ -158,6 +161,29 @@ HAL_StatusTypeDef HAL_TIM_Base_Stop_IT(TIM_HandleTypeDef *htim)
     mock_hal.tim_stop_calls[idx]++;
 
     return HAL_OK;
+}
+
+HAL_StatusTypeDef HAL_TIM_PWM_Start(TIM_HandleTypeDef *htim, uint32_t Channel)
+{
+    (void)htim;
+    (void)Channel;
+    mock_hal.tim_pwm_running = 1;
+    return HAL_OK;
+}
+
+HAL_StatusTypeDef HAL_TIM_PWM_Stop(TIM_HandleTypeDef *htim, uint32_t Channel)
+{
+    (void)htim;
+    (void)Channel;
+    mock_hal.tim_pwm_running = 0;
+    return HAL_OK;
+}
+
+void mock_hal_set_compare(TIM_HandleTypeDef *htim, uint32_t channel, uint32_t value)
+{
+    (void)htim;
+    (void)channel;
+    mock_hal.pwm_compare = value;
 }
 
 void HAL_TIM_IRQHandler(TIM_HandleTypeDef *htim)

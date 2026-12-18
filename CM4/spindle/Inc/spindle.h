@@ -49,4 +49,10 @@ uint16_t spindle_get_override_percent(void);
 
 uint8_t spindle_get_direction_cw(void);
 
+/* Hardware outputs state (issue #13): PWM compare (0..SPINDLE_PWM_PERIOD_TICKS),
+   duty in permille (0..1000), relay/ENA output active flag. */
+uint8_t spindle_get_hw_enabled(void);
+uint16_t spindle_get_pwm_compare(void);
+uint16_t spindle_get_pwm_duty_permille(void);
+
 #endif /* SPINDLE_H */

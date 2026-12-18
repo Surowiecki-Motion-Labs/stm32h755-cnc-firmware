@@ -181,6 +181,8 @@ static void status_push_and_snapshot(void)
     src.spindle_effective_rpm = 9600;
     src.spindle_override_percent = 80;
     src.spindle_dir_cw = 1;
+    src.spindle_pwm_permille = 600;
+    src.spindle_ena = 1;
     src.busy = 1;
     src.homed[AXIS_X] = 1;
 
@@ -202,6 +204,8 @@ static void status_push_and_snapshot(void)
     CHECK_EQ(out.spindle_effective_rpm, 9600);
     CHECK_EQ(out.spindle_override_percent, 80);
     CHECK_EQ(out.spindle_dir_cw, 1);
+    CHECK_EQ(out.spindle_pwm_permille, 600);
+    CHECK_EQ(out.spindle_ena, 1);
     CHECK_EQ(out.busy, 1);
     CHECK_EQ(out.homed[AXIS_X], 1);
 

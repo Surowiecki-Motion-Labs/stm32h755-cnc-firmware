@@ -79,6 +79,8 @@ void ipc_cm4_push_status(const rt_status_t *status)
     g_ipc_mailbox.status.spindle_effective_rpm = status->spindle_effective_rpm;
     g_ipc_mailbox.status.spindle_override_percent = status->spindle_override_percent;
     g_ipc_mailbox.status.spindle_dir_cw = status->spindle_dir_cw;
+    g_ipc_mailbox.status.spindle_pwm_permille = status->spindle_pwm_permille;
+    g_ipc_mailbox.status.spindle_ena = status->spindle_ena;
 
     g_ipc_mailbox.status.all_homed = status->all_homed;
     g_ipc_mailbox.status.busy = status->busy;

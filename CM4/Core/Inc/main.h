@@ -92,6 +92,15 @@ void Error_Handler(void);
 #define Z_ALARM_Pin GPIO_PIN_6
 #define Z_ALARM_GPIO_Port GPIOE
 
+/* Spindle hardware interface (issue #13): TIM3_CH1 PWM on PA6 -> 0..10 V
+   converter, DIR on PE14, relay/ENA on PE15 (active high). */
+#define SPINDLE_PWM_Pin GPIO_PIN_6
+#define SPINDLE_PWM_GPIO_Port GPIOA
+#define SPINDLE_DIR_Pin GPIO_PIN_14
+#define SPINDLE_DIR_GPIO_Port GPIOE
+#define SPINDLE_ENA_Pin GPIO_PIN_15
+#define SPINDLE_ENA_GPIO_Port GPIOE
+
 /* USER CODE BEGIN Private defines */
 
 /* USER CODE END Private defines */

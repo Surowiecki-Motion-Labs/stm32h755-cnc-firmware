@@ -65,6 +65,7 @@ add_host_test(test_axis
 
 add_host_test(test_spindle
     host/test_spindle.c
+    host/mock_hal.c
     ${REPO_ROOT}/CM4/spindle/Src/spindle.c)
 
 add_host_test(test_motion_planner
