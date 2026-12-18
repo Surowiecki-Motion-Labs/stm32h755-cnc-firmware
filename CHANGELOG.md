@@ -4,6 +4,32 @@ All notable changes to the STM32H755 CNC firmware are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] - 2026-12-18
+
+### Added
+- Pipelined segment execution (#29): CM4 motion queue (`SEGMENT_QUEUE_LEN = 8`) with
+  `m_exec_submit()` (STARTED / QUEUED / FULL), back-to-back queued execution and queue
+  flush on STOP; new `IPC_ACK_BUSY` result with a CM7 `APP_WAIT_RETRY` phase (modal state
+  is undone and the same line is retried when a queue slot frees up); CM7 non-final motion
+  lines advance right after ACK without waiting for the busy cycle; `RTSTATUS` reports
+  `QF`/`QL` (free/queued segments).
+- Motion planner (#31): `motion_planner` module with trapezoidal acceleration/deceleration
+  ramps in stepgen, per-axis speed limits (X/Y 500k, Z 200k steps/s), feed override scaling
+  without jumps, GRBL-style junction deviation speed (10 um) and backward-pass lookahead
+  over the CM4 queue; `sg_start_planned()`, `sg_set_exit_speed()`, `m_exec_set_f_override()`.
+- Non-blocking USB TX ring (`usb_tx`, 512 B) drained from the main loop with a staging
+  buffer while the CDC IN endpoint is idle (#32); removes the `usb_send_text()` busy-wait.
+- Host tests: `test_motion_exec`, `test_motion_planner`, `test_usb_tx` (17 suites total).
+
+### Changed
+- Stepgen: conditional DIR setup (#30) - queued segments in the same direction start
+  immediately without the 2 ms DIR setup gap; direction changes still wait for DIR setup.
+- Streaming performance: 100+ lines/s targets met in the simulator after #29/#30/#31
+  (969.7 / 103.2 / 198.8 / 100.3 / 197.5 lines/s); `PLANNER_MAX_ACCEL_MM_S2 = 200000`
+  default keeps 1 mm @ F6000 streaming at >= 100 lines/s (configurable per machine).
+- `CM7/app`: feed override commands are routed through the planner (queued segment limits
+  and junction speeds are re-planned).
+
 ## [1.1.1] - 2026-12-17
 
 ### Fixed
@@ -51,6 +77,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (USB CDC text protocol, G-code parser, 32-line program buffer, IPC mailbox) and CM4
   (STEP/DIR generator on TIM1/TIM2, logical homing, spindle and RT status).
 
+[1.3.0]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.3.0
 [1.1.1]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.1.1
 [1.1.0]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.1.0
 [1.0.0]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.0.0
