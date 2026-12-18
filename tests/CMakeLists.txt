@@ -65,6 +65,7 @@ add_host_test(test_axis
 
 add_host_test(test_spindle
     host/test_spindle.c
+    host/mock_hal.c
     ${REPO_ROOT}/CM4/spindle/Src/spindle.c)
 
 add_host_test(test_motion_planner
@@ -105,9 +106,18 @@ add_host_test(test_cm4_irq
     host/mock_hal.c
     ${REPO_ROOT}/CM4/Core/Src/stm32h7xx_it.c)
 
+add_host_test(test_safety
+    host/test_safety.c
+    host/mock_hal.c
+    ${REPO_ROOT}/CM4/safety/Src/safety.c
+    ${REPO_ROOT}/CM4/axis/Src/axis.c)
+
 add_host_test(test_homing
     host/test_homing.c
+    host/mock_hal.c
     ${REPO_ROOT}/CM4/homing/Src/homing.c
+    ${REPO_ROOT}/CM4/motion/Src/stepgen.c
+    ${REPO_ROOT}/CM4/motion/Src/motion_planner.c
     ${REPO_ROOT}/CM4/axis/Src/axis.c
     ${REPO_ROOT}/CM4/safety/Src/safety.c)
 

@@ -32,6 +32,8 @@ void rt_status_update(void)
     rt_status.spindle_effective_rpm = spindle_get_effective_rpm();
     rt_status.spindle_override_percent = spindle_get_override_percent();
     rt_status.spindle_dir_cw = spindle_get_direction_cw();
+    rt_status.spindle_pwm_permille = spindle_get_pwm_duty_permille();
+    rt_status.spindle_ena = spindle_get_hw_enabled();
 
     rt_status.seg_queue_count = m_exec_queue_count();
     rt_status.seg_queue_free = m_exec_queue_free();

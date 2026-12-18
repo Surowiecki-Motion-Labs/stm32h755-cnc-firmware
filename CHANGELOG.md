@@ -4,6 +4,34 @@ All notable changes to the STM32H755 CNC firmware are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.4.0] - 2026-12-18
+
+### Added
+- Physical safety inputs (#12): X/Y/Z limit/home switches (PE0–PE2), E-stop (PE3),
+  driver ALARM inputs X/Y/Z (PE4–PE6) with pull-ups; `safety_run()` latches E-stop and
+  driver alarms, `safety_reset()` clears them only when inputs are inactive,
+  `safety_get_limit()` exposes limit pins.
+- Physical homing (#12): seek in negative direction to the limit switch
+  (`HOMING_FEED_STEPS_S = 6400`), stop, coordinate reset, back-off
+  `HOMING_BACKOFF_STEPS = 320` and release check; sequential selected-axis homing;
+  timeout `HOMING_MAX_TRAVEL_STEPS = 128000` raises an alarm; `homing_abort()`.
+- Spindle hardware interface (#13): TIM3_CH1 PWM on PA6 (1 kHz, 0–10 V converter),
+  DIR on PE14, relay/ENA on PE15; duty mapped linearly from effective RPM
+  (0..SPINDLE_RPM_MAX -> 0..1000 ‰); `RTSTATUS` reports `SPWM` and `SENA`.
+- Host tests: `test_safety`, physical `test_homing`, stepgen limit-guard tests,
+  spindle hardware mapping, `test_rt_status`/`test_ipc` fields (18 suites total).
+- `docs/HARDWARE_BRINGUP.md` — pin map, safety/electrical checks and acceptance tests.
+
+### Changed
+- Stepgen rejects motion into an active limit switch and trips an alarm (stopping timers
+  and disabling ENA) if the switch is hit mid-move; moving away stays allowed;
+  `sg_stop_keep_enable()` supports homing back-off.
+- CM4 application samples safety inputs at the start of each loop, stops the segment
+  queue/stepgen/homing/spindle on fault and rejects spindle start while faulted;
+  `STOP` resets latched faults after inputs are released.
+- CM7 application puts the running program into `ERROR` when CM4 reports E-stop/alarm.
+- HAL stubs/simulator model `HAL_GPIO_ReadPin`, TIM3 PWM compare and safety inputs.
+
 ## [1.3.0] - 2026-12-18
 
 ### Added
@@ -77,6 +105,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (USB CDC text protocol, G-code parser, 32-line program buffer, IPC mailbox) and CM4
   (STEP/DIR generator on TIM1/TIM2, logical homing, spindle and RT status).
 
+[1.4.0]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.4.0
 [1.3.0]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.3.0
 [1.1.1]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.1.1
 [1.1.0]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.1.0

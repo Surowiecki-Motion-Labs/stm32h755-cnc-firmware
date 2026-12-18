@@ -369,6 +369,16 @@ void app_run(void)
         return;
     }
 
+    /* Issue #12: safety fault in CM4 aborts the running program (STOP/CLEAR
+       resets the program state after the fault is released). */
+    if (snapshot.estop || snapshot.alarm)
+    {
+        app_clear_wait();
+        global_app.program_end_pending = 0;
+        pm_set_error();
+        return;
+    }
+
     if (global_app.wait_phase != APP_WAIT_NONE)
     {
         if (global_app.wait_phase == APP_WAIT_ACK)

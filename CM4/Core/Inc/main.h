@@ -74,6 +74,33 @@ void Error_Handler(void);
 #define Z_DIR_Pin GPIO_PIN_13
 #define Z_DIR_GPIO_Port GPIOE
 
+/* Safety inputs (issue #12): active-low inputs with pull-up, GPIOE clock is
+   enabled by MX_GPIO_Init(). Wire switches between the pin and GND (or use a
+   safety relay for E-stop in the final machine). */
+#define X_LIMIT_Pin GPIO_PIN_0
+#define X_LIMIT_GPIO_Port GPIOE
+#define Y_LIMIT_Pin GPIO_PIN_1
+#define Y_LIMIT_GPIO_Port GPIOE
+#define Z_LIMIT_Pin GPIO_PIN_2
+#define Z_LIMIT_GPIO_Port GPIOE
+#define ESTOP_Pin GPIO_PIN_3
+#define ESTOP_GPIO_Port GPIOE
+#define X_ALARM_Pin GPIO_PIN_4
+#define X_ALARM_GPIO_Port GPIOE
+#define Y_ALARM_Pin GPIO_PIN_5
+#define Y_ALARM_GPIO_Port GPIOE
+#define Z_ALARM_Pin GPIO_PIN_6
+#define Z_ALARM_GPIO_Port GPIOE
+
+/* Spindle hardware interface (issue #13): TIM3_CH1 PWM on PA6 -> 0..10 V
+   converter, DIR on PE14, relay/ENA on PE15 (active high). */
+#define SPINDLE_PWM_Pin GPIO_PIN_6
+#define SPINDLE_PWM_GPIO_Port GPIOA
+#define SPINDLE_DIR_Pin GPIO_PIN_14
+#define SPINDLE_DIR_GPIO_Port GPIOE
+#define SPINDLE_ENA_Pin GPIO_PIN_15
+#define SPINDLE_ENA_GPIO_Port GPIOE
+
 /* USER CODE BEGIN Private defines */
 
 /* USER CODE END Private defines */

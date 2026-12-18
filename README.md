@@ -79,8 +79,9 @@ SOVR:100;
 `ADD` stores a line in the program buffer.
 `RUN` starts buffered program execution.
 `STATUS` returns program buffer state.
-`RTSTATUS` returns real-time machine state including the firmware version (`VER=1.3.0`)
-and the CM4 segment queue (`QF` free slots, `QL` queued segments).
+`RTSTATUS` returns real-time machine state including the firmware version (`VER=1.4.0`),
+the CM4 segment queue (`QF` free slots, `QL` queued segments) and spindle hardware outputs
+(`SPWM` duty permille, `SENA` relay/ENA state).
 `VER;` returns `VER:<version>`.
 See [CHANGELOG.md](CHANGELOG.md) for the release history.
 
@@ -93,6 +94,24 @@ For multi-axis moves, the step generator selects the major axis and distributes 
 Segments are queued (`SEGMENT_QUEUE_LEN = 8`) and executed back-to-back.
 The motion planner computes trapezoidal acceleration/deceleration ramps, scales the feed override smoothly, applies per-axis speed limits and chooses junction speeds with a backward lookahead pass over the queue (GRBL-style junction deviation).
 Same-direction queued segments keep a continuous DIR level (no 2 ms DIR setup gap); a direction change still waits for the DIR setup time.
+
+## Hardware I/O (CM4)
+
+| Function | Pins | Notes |
+| --- | --- | --- |
+| Stepper STEP/DIR/ENA | PE7 ENA, PE8/9 X, PE10/11 Y, PE12/13 Z | existing STEP/DIR generator, ENA active low |
+| X/Y/Z limit/home switches | PE0 / PE1 / PE2 | active low, internal pull-up |
+| Emergency stop | PE3 | active low, internal pull-up, latched in firmware |
+| Driver ALARM X/Y/Z (CL57Y) | PE4 / PE5 / PE6 | active low, internal pull-up, latched in firmware |
+| Spindle PWM 0..10 V | PA6 (TIM3_CH1) | 1 kHz PWM (64 MHz / 64 / 1000), duty 0..100 % of `SPINDLE_RPM_MAX` |
+| Spindle DIR | PE14 | high = CW |
+| Spindle relay/ENA | PE15 | active high |
+
+Faults are stopped immediately (STEP timers stopped, ENA off, queue cleared, spindle off, homing aborted).
+After the physical input is released, `STOP;` (CM4 `IPC_CMD_STOP`) clears the latched fault.
+Wiring and polarity macros are configurable in `config_cm4.h` / `CM4/Core/Inc/main.h`.
+
+Hardware bring-up procedure: [docs/HARDWARE_BRINGUP.md](docs/HARDWARE_BRINGUP.md).
 
 ## Build
 

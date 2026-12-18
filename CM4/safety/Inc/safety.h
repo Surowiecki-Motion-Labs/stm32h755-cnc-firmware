@@ -2,6 +2,7 @@
 #define SAFETY_H
 
 #include <stdint.h>
+#include "axis_t.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -30,8 +31,20 @@ static inline safety_t safety_t_default(void)
 void safety_init(void);
 void safety_run(void);
 
+/* Latched fault flags: set by safety_run()/safety_raise_alarm(), cleared by
+   safety_reset() only when the physical inputs are inactive again. */
 uint8_t safety_get_alarm(void);
 uint8_t safety_get_estop(void);
+void safety_reset(void);
+void safety_raise_alarm(void);
+
+/* Physical limit/home switch state per axis (active-low logical value). */
+uint8_t safety_get_limit(axis_id_t axis);
+
+/* While homing is active the limit switches are handled by the homing state
+   machine, so stepgen's normal-motion limit guard is bypassed. */
+void safety_set_homing_mode(uint8_t active);
+uint8_t safety_is_homing_mode(void);
 
 #ifdef __cplusplus
 }

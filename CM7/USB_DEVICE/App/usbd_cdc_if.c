@@ -515,7 +515,7 @@ static void process_received_line(const char *line)
                  "RXR=%ld;RYR=%ld;RZR=%ld;"
                  "RXRU=%ld;RYRU=%ld;RZRU=%ld;"
                  "BF=%lu;EF=%lu;FOVR=%u;"
-                 "SPON=%u;SBRPM=%ld;SERPM=%ld;SOVR=%u;SDIR=%u;"
+                 "SPON=%u;SBRPM=%ld;SERPM=%ld;SOVR=%u;SDIR=%u;SPWM=%u;SENA=%u;"
                  "BUSY=%u;ALARM=%u;ESTOP=%u;HX=%u;HY=%u;HZ=%u;ALL=%u;QF=%u;QL=%u;VER=%s\r\n",
 
                  (long)rt->position_steps[0],
@@ -551,6 +551,8 @@ static void process_received_line(const char *line)
                  (long)rt->spindle_effective_rpm,
                  (unsigned)rt->spindle_override_percent,
                  (unsigned)rt->spindle_dir_cw,
+                 (unsigned)rt->spindle_pwm_permille,
+                 (unsigned)rt->spindle_ena,
 
                  (unsigned)rt->busy,
                  (unsigned)rt->alarm,

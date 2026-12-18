@@ -46,6 +46,9 @@ void homing_start_all(void);
 void homing_start_axis(axis_id_t axis);
 void homing_start_selected(uint8_t home_x, uint8_t home_y, uint8_t home_z);
 
+/* Aborts an active homing sequence (STOP / safety fault) and stops motion. */
+void homing_abort(void);
+
 uint8_t homing_is_busy(void);
 
 #ifdef __cplusplus
