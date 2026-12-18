@@ -7,6 +7,8 @@ typedef enum {
     G_MOTION_NONE = 0,
     G_MOTION_G0,
     G_MOTION_G1,
+    G_MOTION_G2,
+    G_MOTION_G3,
     G_MOTION_G28
 } g_motion_type_t;
 
@@ -41,6 +43,8 @@ typedef struct {
     uint8_t has_x;
     uint8_t has_y;
     uint8_t has_z;
+    uint8_t has_i;
+    uint8_t has_j;
     uint8_t has_f;
     uint8_t has_s;
 
@@ -51,6 +55,8 @@ typedef struct {
     int32_t x_um;
     int32_t y_um;
     int32_t z_um;
+    int32_t i_um;
+    int32_t j_um;
 
     int32_t f;
     int32_t s_rpm;

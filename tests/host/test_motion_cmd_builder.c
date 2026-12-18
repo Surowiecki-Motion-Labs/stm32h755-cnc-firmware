@@ -235,6 +235,126 @@ static void null_arguments_are_reported(void)
     CHECK_EQ(err, CMD_B_ERR_UNSUPP);
 }
 
+static cmd_build_result_t build_arc_from_line(const char *line,
+                                              m_state_t *state,
+                                              gcode_arc_plan_t *plan,
+                                              cmd_build_error_t *err)
+{
+    g_cmd_t parsed;
+
+    CHECK_EQ(parse_line(line, &parsed), PARSE_OK);
+
+    return motion_cmd_build_arc(&parsed, state, plan, err);
+}
+
+static void arc_quarter_circle_plan_geometry_and_feed(void)
+{
+    m_state_t state;
+    gcode_arc_plan_t plan;
+    cmd_build_error_t err = CMD_B_ERR_NONE;
+
+    m_state_init(&state);
+    m_state_set_pos(&state, 1000, 0, 0); /* start (1000, 0) um */
+
+    /* center (0,0), CCW quarter to (0,1000), F6000 -> 128000 steps/s */
+    CHECK_EQ(build_arc_from_line("G3 X0 Y1000 I-1000 J0 F6000;", &state, &plan, &err),
+             CMD_WITH_IPC);
+    CHECK_EQ(err, CMD_B_ERR_NONE);
+    CHECK(plan.count >= 15U && plan.count <= 25U);
+
+    CHECK(plan.segments[0].target_steps[AXIS_X] < 1280);
+    CHECK(plan.segments[0].target_steps[AXIS_X] > 0);
+    CHECK(plan.segments[0].target_steps[AXIS_Y] > 0);
+    CHECK(plan.segments[0].feed > 90000U && plan.segments[0].feed <= 128000U);
+
+    const m_segment_t *last = &plan.segments[plan.count - 1U];
+    CHECK_EQ(last->target_steps[AXIS_X], 0);
+    CHECK_EQ(last->target_steps[AXIS_Y], 1280);
+    CHECK_EQ(last->target_steps[AXIS_Z], 0);
+
+    /* every chord keeps tangential speed ~F6000 (major/chord scaling) */
+    for (uint16_t i = 0; i < plan.count; i++)
+    {
+        CHECK(plan.segments[i].feed >= 90000U);
+        CHECK(plan.segments[i].feed <= 128000U);
+    }
+
+    CHECK_EQ(state.x_um, 0);
+    CHECK_EQ(state.y_um, 1000);
+    CHECK_EQ(state.feed, 6000);
+    CHECK_EQ(state.feed_valid, 1);
+}
+
+static void arc_cw_half_circle_and_full_circle(void)
+{
+    m_state_t state;
+    gcode_arc_plan_t plan;
+    cmd_build_error_t err = CMD_B_ERR_NONE;
+
+    /* CW half circle from (1000,0) via negative Y to (-1000,0) */
+    m_state_init(&state);
+    m_state_set_pos(&state, 1000, 0, 0);
+    CHECK_EQ(build_arc_from_line("G2 X-1000 Y0 I-1000 J0 F600;", &state, &plan, &err),
+             CMD_WITH_IPC);
+    CHECK(plan.count >= 30U && plan.count <= 50U);
+    CHECK(plan.segments[0].target_steps[AXIS_Y] < 0);
+    CHECK_EQ(plan.segments[plan.count - 1U].target_steps[AXIS_X], -1280);
+    CHECK_EQ(plan.segments[plan.count - 1U].target_steps[AXIS_Y], 0);
+    CHECK_EQ(state.x_um, -1000);
+    CHECK_EQ(state.y_um, 0);
+
+    /* full circle: endpoint equals start, starts and ends at (1000,0) */
+    m_state_init(&state);
+    m_state_set_pos(&state, 1000, 0, 0);
+    CHECK_EQ(build_arc_from_line("G2 X1000 Y0 I-1000 J0 F6000;", &state, &plan, &err),
+             CMD_WITH_IPC);
+    CHECK(plan.count >= 60U && plan.count <= 100U);
+    CHECK_EQ(plan.segments[plan.count - 1U].target_steps[AXIS_X], 1280);
+    CHECK_EQ(plan.segments[plan.count - 1U].target_steps[AXIS_Y], 0);
+    CHECK(plan.segments[0].target_steps[AXIS_X] != 1280 ||
+          plan.segments[0].target_steps[AXIS_Y] != 0);
+    CHECK_EQ(state.x_um, 1000);
+    CHECK_EQ(state.y_um, 0);
+}
+
+static void arc_incremental_mode_and_errors(void)
+{
+    m_state_t state;
+    ipc_command_t cmd;
+    gcode_arc_plan_t plan;
+    cmd_build_error_t err = CMD_B_ERR_NONE;
+
+    m_state_init(&state);
+    m_state_set_pos(&state, 1000, 0, 0);
+    CHECK_EQ(build_from_line("G91;", &state, &cmd, &err), CMD_NO_IPC);
+    CHECK_EQ(build_arc_from_line("G3 X-1000 Y1000 I-1000 J0 F6000;", &state, &plan, &err),
+             CMD_WITH_IPC);
+    CHECK_EQ(plan.segments[plan.count - 1U].target_steps[AXIS_X], 0);
+    CHECK_EQ(plan.segments[plan.count - 1U].target_steps[AXIS_Y], 1280);
+    CHECK_EQ(state.x_um, 0);
+    CHECK_EQ(state.y_um, 1000);
+
+    /* radius mismatch rejected without moving modal state */
+    m_state_init(&state);
+    CHECK_EQ(build_arc_from_line("G2 X1000 Y500 I500 J0 F600;", &state, &plan, &err),
+             CMD_BUILD_ERR);
+    CHECK_EQ(state.x_um, 0);
+    CHECK_EQ(state.y_um, 0);
+
+    /* missing feed rejected (no modal feed yet) */
+    m_state_init(&state);
+    CHECK_EQ(build_arc_from_line("G2 X1000 Y0 I500 J0;", &state, &plan, &err),
+             CMD_BUILD_ERR);
+    CHECK_EQ(err, CMD_B_ERR_NO_FEED);
+
+    /* null arguments */
+    m_state_init(&state);
+    CHECK_EQ(motion_cmd_build_arc(0, &state, &plan, &err), CMD_BUILD_ERR);
+    CHECK_EQ(err, CMD_B_ERR_NULL);
+    g_cmd_t parsed = g_cmd_t_default();
+    CHECK_EQ(motion_cmd_build_arc(&parsed, &state, &plan, &err), CMD_BUILD_ERR);
+}
+
 int main(void)
 {
     RUN_TEST(absolute_move_converts_units);
@@ -248,6 +368,9 @@ int main(void)
     RUN_TEST(spindle_speed_without_spindle_stays_modal);
     RUN_TEST(spindle_start_without_rpm_is_an_error);
     RUN_TEST(homing_command_carries_axis_selection);
+    RUN_TEST(arc_quarter_circle_plan_geometry_and_feed);
+    RUN_TEST(arc_cw_half_circle_and_full_circle);
+    RUN_TEST(arc_incremental_mode_and_errors);
     RUN_TEST(null_arguments_are_reported);
 
     return test_summary("motion_cmd_builder");

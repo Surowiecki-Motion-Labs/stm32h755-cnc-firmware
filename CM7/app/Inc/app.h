@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "machine_state.h"
 #include "gcode_parser.h"
+#include "gcode_arc.h"
 #include "ipc_shared.h"
 
 typedef enum
@@ -68,16 +69,25 @@ typedef struct
     uint8_t wait_needs_busy;
     uint8_t wait_is_last_line;
     uint8_t wait_needs_idle;
+    uint8_t wait_is_arc;
 
     uint32_t last_cmd_id;
     uint8_t last_cmd_is_motion;
     uint8_t last_cmd_needs_busy;
     uint8_t last_cmd_needs_idle;
     uint8_t last_cmd_is_last_line;
+    uint8_t last_cmd_is_arc;
     m_state_t last_cmd_state_before; /* modal state before the tentative build */
     m_state_t wait_state_before;     /* copy used if CM4 answers IPC_ACK_BUSY */
 
     uint8_t program_end_pending;
+
+    /* G2/G3 arc expansion (issue #43): plan kept while segments are dispatched. */
+    gcode_arc_plan_t arc_plan;
+    gcode_arc_plan_t arc_scratch;
+    uint16_t arc_next_segment;
+    uint8_t arc_active;
+    uint8_t arc_context; /* 1 = program line, 2 = manual GC */
 } app_t;
 
 static inline app_t app_t_default(void)
