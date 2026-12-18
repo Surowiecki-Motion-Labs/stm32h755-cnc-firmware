@@ -73,6 +73,110 @@ static void app_clear_arc(void)
     global_app.arc_context = 0U;
 }
 
+static void app_set_pending_ctrl(app_pending_ctrl_t ctrl)
+{
+    global_app.pending_ctrl = ctrl;
+}
+
+/*
+ * Service deferred control/override commands. Called at the start of
+ * app_run() so a control command arriving while an IPC command is in flight
+ * waits for the ACK instead of overwriting the mailbox or corrupting state.
+ * Returns non-zero when app_run() must stop for this cycle.
+ */
+static uint8_t app_process_pending_ipc(void)
+{
+    if (global_app.pending_ctrl == APP_CTRL_STOP)
+    {
+        ipc_command_t cmd = ipc_command_t_default();
+        cmd.type = IPC_CMD_STOP;
+        if (ipc_cm7_send_command(&cmd))
+        {
+            app_set_pending_ctrl(APP_CTRL_NONE);
+        }
+        return 1U;
+    }
+
+    if (global_app.pending_ctrl == APP_CTRL_HOLD)
+    {
+        ipc_command_t cmd = ipc_command_t_default();
+
+        /* let an in-flight ACK finish first (it must not be overwritten) */
+        if (global_app.wait_phase == APP_WAIT_ACK)
+        {
+            return 0U;
+        }
+        if (pm_get_state() != APP_PM_RUNNING)
+        {
+            app_set_pending_ctrl(APP_CTRL_NONE);
+            return 0U;
+        }
+        cmd.type = IPC_CMD_HOLD;
+        if (ipc_cm7_send_command(&cmd))
+        {
+            app_set_pending_ctrl(APP_CTRL_NONE);
+            (void)pm_pause();
+        }
+        return 1U;
+    }
+
+    if (global_app.pending_ctrl == APP_CTRL_RESUME)
+    {
+        ipc_command_t cmd = ipc_command_t_default();
+        cmd.type = IPC_CMD_RESUME;
+        if (ipc_cm7_send_command(&cmd))
+        {
+            app_set_pending_ctrl(APP_CTRL_NONE);
+            (void)pm_resume();
+        }
+        return 1U;
+    }
+
+    /* overrides are also deferred while an ACK is pending */
+    if (global_app.wait_phase == APP_WAIT_ACK)
+    {
+        return 0U;
+    }
+    if (global_app.pending_feed_override_valid != 0U)
+    {
+        ipc_command_t cmd = ipc_command_t_default();
+        cmd.type = IPC_CMD_SET_FEED_OVERRIDE;
+        cmd.feed_override.percent = global_app.pending_feed_override;
+        if (ipc_cm7_send_command(&cmd))
+        {
+            global_app.pending_feed_override_valid = 0U;
+        }
+        return 1U;
+    }
+    if (global_app.pending_spindle_override_valid != 0U)
+    {
+        ipc_command_t cmd = ipc_command_t_default();
+        cmd.type = IPC_CMD_SET_SPINDLE_OVERRIDE;
+        cmd.spindle_override.percent = global_app.pending_spindle_override;
+        if (ipc_cm7_send_command(&cmd))
+        {
+            global_app.pending_spindle_override_valid = 0U;
+        }
+        return 1U;
+    }
+
+    return 0U;
+}
+
+static void app_sync_add_state_live(void)
+{
+    rt_status_t snapshot;
+
+    m_state_init(&global_app.add_state);
+    if (ipc_cm7_read_status(&snapshot))
+    {
+        m_state_set_pos(&global_app.add_state,
+                        snapshot.position_um[AXIS_X],
+                        snapshot.position_um[AXIS_Y],
+                        snapshot.position_um[AXIS_Z]);
+    }
+}
+
 static void app_set_wait_from_last(void)
 {
     global_app.wait_cmd_id = global_app.last_cmd_id;
@@ -286,6 +390,13 @@ app_proc_res_t app_process_line(const char *line)
 
 app_proc_res_t app_add_line(const char *line)
 {
+    /* The first line of a new program starts from the live machine position
+       (and the same default modal state that RUN will use). */
+    if (pm_get_state() == APP_PM_IDLE && pm_get_count() == 0U)
+    {
+        app_sync_add_state_live();
+    }
+
     app_proc_res_t res = pm_add_line(line, app_validate_add_line);
 
     logger_printf("[CM7][app_add_line] line=%s res=%u err=%u count=%u\r\n",
@@ -325,18 +436,15 @@ app_proc_res_t app_run_program(void)
     if (res.res == APP_RES_OK)
     {
         m_state_init(&global_app.cm7_state);
-        m_state_init(&global_app.add_state);
+        /* add_state is intentionally preserved: lines appended while the
+           program runs are validated against the state after the queued
+           lines (position, G90/G91 modal, feed). */
 
         rt_status_t snapshot;
 
         if (ipc_cm7_read_status(&snapshot))
         {
             m_state_set_pos(&global_app.cm7_state,
-                            snapshot.position_um[AXIS_X],
-                            snapshot.position_um[AXIS_Y],
-                            snapshot.position_um[AXIS_Z]);
-
-            m_state_set_pos(&global_app.add_state,
                             snapshot.position_um[AXIS_X],
                             snapshot.position_um[AXIS_Y],
                             snapshot.position_um[AXIS_Z]);
@@ -357,48 +465,64 @@ app_proc_res_t app_run_program(void)
 
 app_proc_res_t app_pause_program(void)
 {
-    app_proc_res_t pm_res = pm_pause();
-    if (pm_res.res != APP_RES_OK)
+    app_proc_res_t pm_res;
+
+    if (pm_get_state() != APP_PM_RUNNING)
     {
-        return pm_res;
+        return app_make_err(APP_RES_STATE_ERR, APP_ERR_STATE);
+    }
+    if (global_app.pending_ctrl == APP_CTRL_HOLD)
+    {
+        return app_ok();
     }
 
-    ipc_command_t hold_cmd = ipc_command_t_default();
-    hold_cmd.type = IPC_CMD_HOLD;
-
-    if (!ipc_cm7_send_command(&hold_cmd))
+    /* never overwrite an in-flight IPC command / pending ACK */
+    if (global_app.wait_phase != APP_WAIT_ACK &&
+        global_app.pending_ctrl == APP_CTRL_NONE)
     {
-        return app_make_err(APP_RES_IPC_ERR, APP_ERR_IPC);
+        ipc_command_t hold_cmd = ipc_command_t_default();
+        hold_cmd.type = IPC_CMD_HOLD;
+
+        if (ipc_cm7_send_command(&hold_cmd))
+        {
+            pm_res = pm_pause();
+            logger_printf("[CM7][app_pause_program] wait_phase=%u end_pending=%u\r\n",
+                          (unsigned)global_app.wait_phase,
+                          (unsigned)global_app.program_end_pending);
+            return pm_res;
+        }
     }
 
-    logger_printf("[CM7][app_pause_program] wait_phase=%u end_pending=%u\r\n",
-                  (unsigned)global_app.wait_phase,
-                  (unsigned)global_app.program_end_pending);
-
-    return pm_res;
+    app_set_pending_ctrl(APP_CTRL_HOLD);
+    logger_printf("[CM7][app_pause_program] deferred hold\r\n");
+    return app_ok();
 }
 
 app_proc_res_t app_resume_program(void)
 {
-    app_proc_res_t pm_res = pm_resume();
-    if (pm_res.res != APP_RES_OK)
+    if (pm_get_state() != APP_PM_PAUSED)
     {
-        return pm_res;
+        return app_make_err(APP_RES_STATE_ERR, APP_ERR_STATE);
+    }
+    if (global_app.pending_ctrl == APP_CTRL_RESUME)
+    {
+        return app_ok();
     }
 
-    ipc_command_t resume_cmd = ipc_command_t_default();
-    resume_cmd.type = IPC_CMD_RESUME;
-
-    if (!ipc_cm7_send_command(&resume_cmd))
+    if (global_app.pending_ctrl == APP_CTRL_NONE)
     {
-        return app_make_err(APP_RES_IPC_ERR, APP_ERR_IPC);
+        ipc_command_t resume_cmd = ipc_command_t_default();
+        resume_cmd.type = IPC_CMD_RESUME;
+
+        if (ipc_cm7_send_command(&resume_cmd))
+        {
+            return pm_resume();
+        }
     }
 
-    logger_printf("[CM7][app_resume_program] wait_phase=%u end_pending=%u\r\n",
-                  (unsigned)global_app.wait_phase,
-                  (unsigned)global_app.program_end_pending);
-
-    return pm_res;
+    app_set_pending_ctrl(APP_CTRL_RESUME);
+    logger_printf("[CM7][app_resume_program] deferred resume\r\n");
+    return app_ok();
 }
 
 app_proc_res_t app_stop_program(void)
@@ -408,7 +532,13 @@ app_proc_res_t app_stop_program(void)
 
     if (!ipc_cm7_send_command(&stop_cmd))
     {
-        return app_make_err(APP_RES_IPC_ERR, APP_ERR_IPC);
+        /* mailbox busy: STOP is queued and sent as soon as the CM4 pops the
+           in-flight command; local state is reset immediately */
+        app_set_pending_ctrl(APP_CTRL_STOP);
+    }
+    else
+    {
+        app_set_pending_ctrl(APP_CTRL_NONE);
     }
 
     app_clear_wait();
@@ -435,15 +565,22 @@ app_proc_res_t app_set_feed_override(uint16_t percent)
     if (percent < FEED_OVERRIDE_MIN) { percent = FEED_OVERRIDE_MIN; }
     if (percent > FEED_OVERRIDE_MAX) { percent = FEED_OVERRIDE_MAX; }
 
-    ipc_command_t cmd = ipc_command_t_default();
-    cmd.type = IPC_CMD_SET_FEED_OVERRIDE;
-    cmd.feed_override.percent = percent;
-
-    if (!ipc_cm7_send_command(&cmd))
+    if (global_app.pending_feed_override_valid == 0U &&
+        global_app.wait_phase != APP_WAIT_ACK &&
+        global_app.pending_ctrl == APP_CTRL_NONE)
     {
-        return app_make_err(APP_RES_IPC_ERR, APP_ERR_IPC);
+        ipc_command_t cmd = ipc_command_t_default();
+        cmd.type = IPC_CMD_SET_FEED_OVERRIDE;
+        cmd.feed_override.percent = percent;
+
+        if (ipc_cm7_send_command(&cmd))
+        {
+            return app_ok();
+        }
     }
 
+    global_app.pending_feed_override = percent;
+    global_app.pending_feed_override_valid = 1U;
     return app_ok();
 }
 
@@ -452,15 +589,22 @@ app_proc_res_t app_set_spindle_override(uint16_t percent)
     if (percent < SPINDLE_OVERRIDE_MIN) { percent = SPINDLE_OVERRIDE_MIN; }
     if (percent > SPINDLE_OVERRIDE_MAX) { percent = SPINDLE_OVERRIDE_MAX; }
 
-    ipc_command_t cmd = ipc_command_t_default();
-    cmd.type = IPC_CMD_SET_SPINDLE_OVERRIDE;
-    cmd.spindle_override.percent = percent;
-
-    if (!ipc_cm7_send_command(&cmd))
+    if (global_app.pending_spindle_override_valid == 0U &&
+        global_app.wait_phase != APP_WAIT_ACK &&
+        global_app.pending_ctrl == APP_CTRL_NONE)
     {
-        return app_make_err(APP_RES_IPC_ERR, APP_ERR_IPC);
+        ipc_command_t cmd = ipc_command_t_default();
+        cmd.type = IPC_CMD_SET_SPINDLE_OVERRIDE;
+        cmd.spindle_override.percent = percent;
+
+        if (ipc_cm7_send_command(&cmd))
+        {
+            return app_ok();
+        }
     }
 
+    global_app.pending_spindle_override = percent;
+    global_app.pending_spindle_override_valid = 1U;
     return app_ok();
 }
 
@@ -493,6 +637,11 @@ void app_run(void)
     uint8_t manual_arc_active;
 
     if (!ipc_cm7_read_status(&snapshot))
+    {
+        return;
+    }
+
+    if (app_process_pending_ipc() != 0U)
     {
         return;
     }
@@ -575,6 +724,12 @@ void app_run(void)
                 if (more_segments != 0U)
                 {
                     app_clear_wait();
+                    if (global_app.pending_ctrl == APP_CTRL_HOLD)
+                    {
+                        /* pause requested: keep the plan, the next chord will
+                           be issued after RESUME */
+                        return;
+                    }
                     res = app_issue_arc_segment();
                     if (res.res != APP_RES_OK)
                     {

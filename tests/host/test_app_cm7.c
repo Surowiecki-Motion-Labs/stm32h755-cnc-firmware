@@ -440,6 +440,136 @@ static void spindle_command_is_retried_until_machine_is_idle(void)
     CHECK_EQ(app_get_program_index(), 2);
 }
 
+/*
+ * Arc validation must use the same modal/position state that program
+ * execution will use: live machine position for the first line and the
+ * end-of-queued-lines state for lines appended while a program is running.
+ */
+static void arc_add_validation_tracks_live_and_queued_state(void)
+{
+    setup();
+
+    /* machine was moved manually to (1000, 0) um */
+    g_ipc_mailbox.status.position_um[AXIS_X] = 1000;
+    g_ipc_mailbox.status.position_um[AXIS_Y] = 0;
+    g_ipc_mailbox.status.position_um[AXIS_Z] = 0;
+
+    /* first buffered line is an arc starting from the live position */
+    app_proc_res_t res = app_add_line("G3 X0 Y1000 I-1000 J0 F6000;");
+    CHECK_EQ(res.res, APP_RES_OK);
+    CHECK_EQ(app_get_program_count(), 1);
+
+    /* streaming refill after RUN: preserve the logical end position/modal */
+    setup();
+    CHECK_EQ(app_add_line("G90;").res, APP_RES_OK);
+    CHECK_EQ(app_add_line("G1 X1000 Y0 F6000;").res, APP_RES_OK);
+    CHECK_EQ(app_run_program().res, APP_RES_OK);
+
+    res = app_add_line("G3 X0 Y1000 I-1000 J0 F6000;");
+    CHECK_EQ(res.res, APP_RES_OK);
+
+    /* incremental mode and modal feed survive into appended arc validation */
+    setup();
+    CHECK_EQ(app_add_line("G91;").res, APP_RES_OK);
+    CHECK_EQ(app_add_line("G1 X1000 Y0 F6000;").res, APP_RES_OK);
+    CHECK_EQ(app_run_program().res, APP_RES_OK);
+
+    res = app_add_line("G3 X-1000 Y1000 I-1000 J0;");
+    CHECK_EQ(res.res, APP_RES_OK);
+}
+
+static void pause_waits_for_pending_ack_then_holds_and_resumes(void)
+{
+    ipc_command_t com;
+    uint32_t id = 0;
+
+    setup();
+    CHECK_EQ(app_add_line("G1 X100 F1000;").res, APP_RES_OK);
+    CHECK_EQ(app_run_program().res, APP_RES_OK);
+    app_run(); /* sends START_SEGMENT, waits ACK */
+
+    CHECK_EQ(g_ipc_mailbox.cmd_pending, 1);
+    CHECK_EQ(app_pause_program().res, APP_RES_OK);
+    /* ACK of the in-flight command must not be lost to the HOLD command */
+    CHECK_EQ(g_ipc_mailbox.cmd_pending, 1);
+
+    CHECK_EQ(pop_command(&com, &id), 1);
+    CHECK_EQ(com.type, IPC_CMD_START_SEGMENT);
+    ipc_cm4_ack_command(id, IPC_ACK_OK);
+    g_ipc_mailbox.status.busy = 1;
+
+    app_run(); /* consumes ACK, last line -> waits for busy cycle */
+    CHECK_EQ(app_get_program_state(), APP_PM_RUNNING);
+    app_run(); /* sends the deferred HOLD */
+    CHECK_EQ(app_get_program_state(), APP_PM_PAUSED);
+    CHECK_EQ(pop_command(&com, &id), 1);
+    CHECK_EQ(com.type, IPC_CMD_HOLD);
+    ipc_cm4_ack_command(id, IPC_ACK_OK);
+
+    /* RESUME reaches CM4 and program completes after busy drops */
+    CHECK_EQ(app_resume_program().res, APP_RES_OK);
+    CHECK_EQ(app_get_program_state(), APP_PM_RUNNING);
+    CHECK_EQ(pop_command(&com, &id), 1);
+    CHECK_EQ(com.type, IPC_CMD_RESUME);
+    ipc_cm4_ack_command(id, IPC_ACK_OK);
+
+    app_run(); /* busy still 1 */
+    CHECK_EQ(app_get_program_state(), APP_PM_RUNNING);
+    g_ipc_mailbox.status.busy = 0;
+    app_run();
+    CHECK_EQ(app_get_program_state(), APP_PM_IDLE);
+    CHECK_EQ(app_get_program_count(), 0);
+}
+
+static void stop_and_overrides_survive_busy_mailbox(void)
+{
+    ipc_command_t com;
+    uint32_t id = 0;
+
+    /* STOP while an IPC command is still pending is queued, not lost */
+    setup();
+    CHECK_EQ(app_add_line("G1 X100 F1000;").res, APP_RES_OK);
+    CHECK_EQ(app_run_program().res, APP_RES_OK);
+    app_run();
+
+    CHECK_EQ(app_stop_program().res, APP_RES_OK);
+    CHECK_EQ(app_get_program_state(), APP_PM_IDLE);
+    CHECK_EQ(app_get_program_count(), 0);
+    CHECK_EQ(g_ipc_mailbox.cmd_pending, 1); /* previous command still pending */
+
+    CHECK_EQ(pop_command(&com, &id), 1);
+    CHECK_EQ(com.type, IPC_CMD_START_SEGMENT);
+    app_run(); /* mailbox free -> queued STOP goes to CM4 */
+    CHECK_EQ(pop_command(&com, &id), 1);
+    CHECK_EQ(com.type, IPC_CMD_STOP);
+    ipc_cm4_ack_command(id, IPC_ACK_OK);
+
+    /* FOVR during pending ACK is deferred and then delivered */
+    setup();
+    CHECK_EQ(app_add_line("G1 X100 F1000;").res, APP_RES_OK);
+    CHECK_EQ(app_run_program().res, APP_RES_OK);
+    app_run();
+
+    CHECK_EQ(app_set_feed_override(50).res, APP_RES_OK);
+    CHECK_EQ(g_ipc_mailbox.cmd_pending, 1); /* not overwritten */
+    CHECK_EQ(pop_command(&com, &id), 1);
+    CHECK_EQ(com.type, IPC_CMD_START_SEGMENT);
+    ipc_cm4_ack_command(id, IPC_ACK_OK);
+    g_ipc_mailbox.status.busy = 1;
+
+    app_run(); /* ACK consumed -> busy cycle */
+    app_run(); /* deferred FOVR delivered */
+    CHECK_EQ(pop_command(&com, &id), 1);
+    CHECK_EQ(com.type, IPC_CMD_SET_FEED_OVERRIDE);
+    CHECK_EQ(com.feed_override.percent, 50);
+    ipc_cm4_ack_command(id, IPC_ACK_OK);
+
+    g_ipc_mailbox.status.busy = 0;
+    app_run();
+    app_run();
+    CHECK_EQ(app_get_program_state(), APP_PM_IDLE);
+}
+
 int main(void)
 {
     RUN_TEST(program_with_motion_line_runs_to_completion);
@@ -454,6 +584,9 @@ int main(void)
     RUN_TEST(pipelined_motion_lines_advance_without_waiting_for_busy);
     RUN_TEST(queue_full_ack_busy_retries_the_same_line);
     RUN_TEST(spindle_command_is_retried_until_machine_is_idle);
+    RUN_TEST(arc_add_validation_tracks_live_and_queued_state);
+    RUN_TEST(pause_waits_for_pending_ack_then_holds_and_resumes);
+    RUN_TEST(stop_and_overrides_survive_busy_mailbox);
 
     return test_summary("app_cm7");
 }
