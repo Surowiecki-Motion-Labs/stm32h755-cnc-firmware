@@ -7,8 +7,8 @@ static void version_macros_are_consistent(void)
 {
     CHECK_EQ(FW_VERSION_MAJOR, 1);
     CHECK_EQ(FW_VERSION_MINOR, 6);
-    CHECK_EQ(FW_VERSION_PATCH, 3);
-    CHECK(strcmp(FW_VERSION_STRING, "1.6.3") == 0);
+    CHECK_EQ(FW_VERSION_PATCH, 4);
+    CHECK(strcmp(FW_VERSION_STRING, "1.6.4") == 0);
 }
 
 int main(void)
