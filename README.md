@@ -79,7 +79,7 @@ SOVR:100;
 `ADD` stores a line in the program buffer.
 `RUN` starts buffered program execution.
 `STATUS` returns program buffer state.
-`RTSTATUS` returns real-time machine state including the firmware version (`VER=1.6.1`),
+`RTSTATUS` returns real-time machine state including the firmware version (`VER=1.6.2`),
 the CM4 segment queue (`QF` free slots, `QL` queued segments), spindle hardware outputs
 (`SPWM` duty permille, `SENA` relay/ENA state) and the fault source bitmask
 (`FLT`: bit0 E-stop, bit1..3 driver ALARM X/Y/Z, bit4..6 LIMIT X/Y/Z, bit7 homing).
