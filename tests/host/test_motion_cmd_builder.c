@@ -219,6 +219,50 @@ static void homing_command_carries_axis_selection(void)
     CHECK_EQ(cmd.home.home_z, 1);
 }
 
+static void homing_resets_modal_position_for_subsequent_moves(void)
+{
+    m_state_t state;
+    ipc_command_t cmd;
+    cmd_build_error_t err = CMD_B_ERR_NONE;
+
+    m_state_init(&state);
+    CHECK_EQ(build_from_line("G1 X10000 Y2000 Z300 F1000;", &state, &cmd, &err),
+             CMD_WITH_IPC);
+    CHECK_EQ(state.x_um, 10000);
+    CHECK_EQ(state.y_um, 2000);
+    CHECK_EQ(state.z_um, 300);
+
+    /* G28 homes all axes to their home offsets (0) */
+    CHECK_EQ(build_from_line("G28;", &state, &cmd, &err), CMD_WITH_IPC);
+    CHECK_EQ(cmd.type, IPC_CMD_HOME);
+    CHECK_EQ(state.x_um, 0);
+    CHECK_EQ(state.y_um, 0);
+    CHECK_EQ(state.z_um, 0);
+
+    /* incremental move after homing is relative to the homed coordinate 0 */
+    CHECK_EQ(build_from_line("G91;", &state, &cmd, &err), CMD_NO_IPC);
+    CHECK_EQ(build_from_line("G1 X500 F6000;", &state, &cmd, &err), CMD_WITH_IPC);
+    CHECK_EQ(cmd.segment.target_steps[AXIS_X], 640);
+    CHECK_EQ(state.x_um, 500);
+
+    /* selected-axis G28 only resets the homed axis */
+    m_state_init(&state);
+    CHECK_EQ(build_from_line("G1 X10000 Y2000 Z300 F1000;", &state, &cmd, &err),
+             CMD_WITH_IPC);
+    CHECK_EQ(build_from_line("G28 Y;", &state, &cmd, &err), CMD_WITH_IPC);
+    CHECK_EQ(cmd.type, IPC_CMD_HOME);
+    CHECK_EQ(cmd.home.home_y, 1);
+    CHECK_EQ(state.x_um, 10000);
+    CHECK_EQ(state.y_um, 0);
+    CHECK_EQ(state.z_um, 300);
+    CHECK_EQ(build_from_line("G91;", &state, &cmd, &err), CMD_NO_IPC);
+    CHECK_EQ(build_from_line("G1 Y100;", &state, &cmd, &err), CMD_WITH_IPC);
+    CHECK_EQ(cmd.segment.target_steps[AXIS_Y], 128);
+    CHECK_EQ(state.x_um, 10000);
+    CHECK_EQ(state.y_um, 100);
+    CHECK_EQ(state.z_um, 300);
+}
+
 static void null_arguments_are_reported(void)
 {
     m_state_t state;
@@ -371,6 +415,7 @@ int main(void)
     RUN_TEST(arc_quarter_circle_plan_geometry_and_feed);
     RUN_TEST(arc_cw_half_circle_and_full_circle);
     RUN_TEST(arc_incremental_mode_and_errors);
+    RUN_TEST(homing_resets_modal_position_for_subsequent_moves);
     RUN_TEST(null_arguments_are_reported);
 
     return test_summary("motion_cmd_builder");

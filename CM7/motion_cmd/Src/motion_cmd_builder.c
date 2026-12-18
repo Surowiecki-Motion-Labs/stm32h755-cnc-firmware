@@ -3,6 +3,7 @@
 #include "axis_t.h"
 #include "config.h"
 #include "config_cm7.h"
+#include "config_cm4.h"
 
 #include <stdint.h>
 
@@ -264,14 +265,40 @@ static cmd_build_result_t build_linear_move(const g_cmd_t *gcmd,
 }
 
 static cmd_build_result_t build_home(const g_cmd_t *gcmd,
+                                     m_state_t *state,
                                      ipc_command_t *out_cmd,
                                      cmd_build_error_t *out_error)
 {
+    const uint8_t home_all = (gcmd->param.axis_select_x == 0U &&
+                              gcmd->param.axis_select_y == 0U &&
+                              gcmd->param.axis_select_z == 0U);
+    int32_t x_um;
+    int32_t y_um;
+    int32_t z_um;
+
     out_cmd->type = IPC_CMD_HOME;
 
     out_cmd->home.home_x = gcmd->param.axis_select_x;
     out_cmd->home.home_y = gcmd->param.axis_select_y;
     out_cmd->home.home_z = gcmd->param.axis_select_z;
+
+    /* CM4 homing resets the homed axis coordinates to the home offsets;
+       keep the CM7 modal position in sync (also for validation of later
+       incremental moves/arcs and for lines appended while running). */
+    m_state_get_pos(state, &x_um, &y_um, &z_um);
+    if (home_all || gcmd->param.axis_select_x != 0U)
+    {
+        x_um = (int32_t)X_HOME_OFFSET_UM;
+    }
+    if (home_all || gcmd->param.axis_select_y != 0U)
+    {
+        y_um = (int32_t)Y_HOME_OFFSET_UM;
+    }
+    if (home_all || gcmd->param.axis_select_z != 0U)
+    {
+        z_um = (int32_t)Z_HOME_OFFSET_UM;
+    }
+    m_state_set_pos(state, x_um, y_um, z_um);
 
     set_error(out_error, CMD_B_ERR_NONE);
     return CMD_WITH_IPC;
@@ -489,7 +516,7 @@ cmd_build_result_t motion_cmd_build(const g_cmd_t *gcmd,
                 return build_linear_move(gcmd, state, out_cmd, out_error);
 
             case G_MOTION_G28:
-                return build_home(gcmd, out_cmd, out_error);
+                return build_home(gcmd, state, out_cmd, out_error);
 
             default:
                 set_error(out_error, CMD_B_ERR_UNSUPP);
