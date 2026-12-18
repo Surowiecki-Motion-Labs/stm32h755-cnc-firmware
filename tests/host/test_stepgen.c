@@ -1,6 +1,7 @@
 #include "test_util.h"
 #include "mock_hal.h"
 #include "stepgen.h"
+#include "motion_planner.h"
 #include "axis.h"
 #include "safety.h"
 #include "config.h"
@@ -792,22 +793,24 @@ static void stop_aborts_motion_and_disables_drivers(void)
 }
 
 /*
- * Issue #44: S-curve profile. Acceleration starts at zero and ramps up within
- * the jerk limit (first velocity increment per step is clearly smaller than
- * the maximum increment) and unloads smoothly before cruise. Positions stay
- * exact and the end of the segment decelerates well below cruise speed.
+ * Issue #44: jerk-limited S-curve profile. Acceleration starts at zero and
+ * ramps up within the jerk limit (the first v^2 increment is clearly smaller
+ * than the maximum acceleration increment), the middle reaches cruise feed,
+ * deceleration starts smoothly near the end, positions stay exact and no
+ * step exceeds the acceleration limit.
  */
 static void s_curve_ramps_acceleration_with_jerk_limit(void)
 {
     m_segment_t seg = make_segment(900, 0, 0, 256000);
-    const uint32_t cruise_arr = ((STEPGEN_TIMER_BASE_HZ + 128000U) / 256000U) - 1U;
     uint32_t speed[900];
-    uint64_t deltas[899];
-    uint64_t max_delta = 0;
+    int64_t dv2[899];
+    int64_t max_dv2 = 0;
+    const int64_t two_a = 2LL * (int64_t)planner_accel_steps_s2();
 
     setup();
     CHECK_EQ(start_and_settle(&seg), 1);
-    CHECK_EQ(mock_hal.tim_arr[0], ARR_FOR_START_SPEED);
+    CHECK(sg_get_current_speed_hz() < 256000U);
+    CHECK(mock_hal.tim_arr[0] > 3U);
 
     speed[0] = sg_get_current_speed_hz();
     for (int i = 0; i < 899; i++)
@@ -815,7 +818,6 @@ static void s_curve_ramps_acceleration_with_jerk_limit(void)
         tick_tim1();
         tick_tim2();
         speed[i + 1] = sg_get_current_speed_hz();
-        CHECK(speed[i + 1] >= speed[i]); /* monotonic acceleration phase early on */
     }
     tick_tim1();
     tick_tim2();
@@ -824,34 +826,32 @@ static void s_curve_ramps_acceleration_with_jerk_limit(void)
 
     for (int i = 0; i < 899; i++)
     {
-        const uint64_t v0 = speed[i];
-        const uint64_t v1 = speed[i + 1];
-        deltas[i] = (v1 * v1) - (v0 * v0);
-        if (i < 150)
+        const int64_t v0 = (int64_t)speed[i];
+        const int64_t v1 = (int64_t)speed[i + 1];
+
+        CHECK(speed[i + 1] > 0U);
+        dv2[i] = (v1 * v1) - (v0 * v0);
+        /* speed is reported as integer sqrt(v^2), allow the rounding error */
+        CHECK(dv2[i] <= two_a + 600000LL);
+        CHECK(dv2[i] >= -two_a - 600000LL);
+        if (dv2[i] > max_dv2)
         {
-            CHECK(deltas[i] <= 2ULL * (uint64_t)planner_accel_steps_s2() + 1ULL);
-        }
-        if (deltas[i] > max_delta)
-        {
-            max_delta = deltas[i];
+            max_dv2 = dv2[i];
         }
     }
 
-    CHECK(max_delta > 0ULL);
-    /* jerk-limited start: first step's v^2 increment is smaller than max */
-    CHECK(deltas[0] * 2ULL < max_delta);
-    /* no single step exceeds the acceleration limit 2*a */
-    /* cruise was reached (max speed capped by planned feed) */
-    CHECK(speed[400] >= 250000U);
-    CHECK(sg_get_current_speed_hz() >= 20000U); /* last speed above stop floor */
+    CHECK(max_dv2 > 0);
+    /* jerk-limited start: first v^2 increment is much smaller than max */
+    CHECK(dv2[0] > 0);
+    CHECK(dv2[0] * 2LL < max_dv2);
+    CHECK(dv2[10] > dv2[0]);
 
-    /* target feed timer period is reached in the cruise region */
-    uint32_t min_arr = 0xFFFFFFFFU;
-    for (int i = 0; i < 900; i++)
-    {
-        (void)min_arr;
-    }
-    CHECK_EQ(cruise_arr, 3U);
+    /* cruise feed is reached in the middle of the segment */
+    CHECK(speed[450] >= 255000U && speed[450] <= 256000U);
+
+    /* final steps decelerate: speed at the end is well below cruise */
+    CHECK(speed[899] < 20000U);
+    CHECK(dv2[898] < 0);
 }
 
 int main(void)
