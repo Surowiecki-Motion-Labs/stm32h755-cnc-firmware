@@ -79,7 +79,8 @@ SOVR:100;
 `ADD` stores a line in the program buffer.
 `RUN` starts buffered program execution.
 `STATUS` returns program buffer state.
-`RTSTATUS` returns real-time machine state including the firmware version (`VER=1.1.0`).
+`RTSTATUS` returns real-time machine state including the firmware version (`VER=1.3.0`)
+and the CM4 segment queue (`QF` free slots, `QL` queued segments).
 `VER;` returns `VER:<version>`.
 See [CHANGELOG.md](CHANGELOG.md) for the release history.
 
@@ -88,6 +89,10 @@ See [CHANGELOG.md](CHANGELOG.md) for the release history.
 The Cortex-M4 core generates motion from already prepared IPC segments.
 TIM1 defines the step timing and TIM2 controls the STEP pulse width.
 For multi-axis moves, the step generator selects the major axis and distributes steps on the remaining axes using a Bresenham-like interpolation method.
+
+Segments are queued (`SEGMENT_QUEUE_LEN = 8`) and executed back-to-back.
+The motion planner computes trapezoidal acceleration/deceleration ramps, scales the feed override smoothly, applies per-axis speed limits and chooses junction speeds with a backward lookahead pass over the queue (GRBL-style junction deviation).
+Same-direction queued segments keep a continuous DIR level (no 2 ms DIR setup gap); a direction change still waits for the DIR setup time.
 
 ## Build
 
