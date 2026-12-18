@@ -4,6 +4,18 @@ All notable changes to the STM32H755 CNC firmware are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.6.4] - 2026-12-18
+
+### Fixed
+- CM7 rejected lines no longer pollute modal validation state: `motion_cmd_build_arc()` updates
+  the feed before geometry validation and `app_process_line_with_state()` did not roll back
+  state on build errors. An invalid arc with `F9999` (`ERR:BUILD`) left `feed=9999` in
+  `add_state`, so a following feed-less `ADD:G1 X1000;` passed validation and failed at
+  runtime with `ERR:NO_FEED`/`STATUS:ERROR`. Build errors now restore the pre-build state
+  snapshot (arcs, linear and G28/modal lines), keeping validation and execution consistent.
+  Found by simulator `test_sim_stress` round 4 (PR #31).
+- Host test `test_app_cm7` extended (`failed_add_line_does_not_pollute_validation_state`).
+
 ## [1.6.3] - 2026-12-18
 
 ### Fixed
@@ -185,6 +197,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (USB CDC text protocol, G-code parser, 32-line program buffer, IPC mailbox) and CM4
   (STEP/DIR generator on TIM1/TIM2, logical homing, spindle and RT status).
 
+[1.6.4]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.6.4
 [1.6.3]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.6.3
 [1.6.2]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.6.2
 [1.6.1]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.6.1
