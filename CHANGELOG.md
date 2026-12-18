@@ -4,6 +4,43 @@ All notable changes to the STM32H755 CNC firmware are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.6.0] - 2026-12-18
+
+### Added
+- G2/G3 XY arcs (#43): parser accepts `G2` (CW) / `G3` (CCW) with `I`/`J` center
+  offsets (in the same units as X/Y, relative to the start point); zero/missing I/J,
+  Z/S/axis-select and duplicate parameters are rejected. `gcode_arc.c` (CM7) plans an
+  arc as up to `ARC_MAX_SEGMENTS` (128) linear chords within
+  `ARC_CHORD_TOLERANCE_STEPS` (1 step), supports G90/G91 and full circles (endpoint
+  equals start), ends exactly at the programmed endpoint and scales each chord feed by
+  `major_steps / chord_length` for constant tangential speed; radius mismatch (or
+  missing feed) reports a build error. `motion_cmd_build_arc()` updates the modal
+  position and the CM7 app dispatches chords sequentially through pipelined IPC
+  (`IPC_ACK_BUSY` retries the same chord, busy drain only on the final program line,
+  manual `GC:G2/G3` supported in the background).
+- Jerk-limited S-curve motion profile (#44): `PLANNER_MAX_JERK_MM_S3 = 1e9 mm/s^3`
+  and `planner_jerk_steps_s3()`. Stepgen slews the signed acceleration command within
+  `J * dt`, ramps acceleration down to zero at cruise and exit speeds, starts braking
+  from the jerk-limited stopping distance and releases deceleration smoothly before
+  the exit/junction speed; feed override deceleration uses the same slew/release path.
+- Safety fault source bitmask and debouncing (#42): `RTSTATUS` reports
+  `ALARM`, `ESTOP` and `FLT` (bit0 E-stop, bit1..3 ALARM X/Y/Z, bit4..6 LIMIT X/Y/Z,
+  bit7 homing); inputs are debounced with `SAFETY_DEBOUNCE_SAMPLES = 3`;
+  `safety_reset()` clears physical faults only after debounced release and always
+  clears event-latched LIMIT/HOMING bits.
+- Two-stage physical homing (#42): fast seek `12800 steps/s` -> coarse back-off
+  `320 steps` at `6400 steps/s` -> slow re-seek `1600 steps/s` -> final back-off
+  `64 steps`, travel limit `HOMING_MAX_TRAVEL_STEPS = 128000`.
+- Host tests extended for FLT/debounce/two-stage homing, arc parsing/planning
+  (quarter/half/full circle, G91, feed scaling, errors) and jerk-limited S-curve
+  ramp (start from zero acceleration, cruise, smooth deceleration, acceleration
+  bounds); 18 suites total.
+
+### Changed
+- Stepgen ramp replaces the trapezoidal profile with the S-curve profile while
+  keeping lookahead/junction speeds, per-axis speed limits and override behaviour.
+- `docs/HARDWARE_BRINGUP.md` updated for `FLT`, debounce samples and two-stage homing.
+
 ## [1.4.0] - 2026-12-18
 
 ### Added
@@ -105,6 +142,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (USB CDC text protocol, G-code parser, 32-line program buffer, IPC mailbox) and CM4
   (STEP/DIR generator on TIM1/TIM2, logical homing, spindle and RT status).
 
+[1.6.0]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.6.0
 [1.4.0]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.4.0
 [1.3.0]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.3.0
 [1.1.1]: https://github.com/Surowiecki-Motion-Labs/stm32h755-cnc-firmware/releases/tag/v1.1.1
