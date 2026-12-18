@@ -39,6 +39,15 @@ static void setup(void)
     sg_init();
 }
 
+static void set_input(GPIO_TypeDef *port, uint16_t pin, int level)
+{
+    mock_hal_set_input(port, pin, level);
+    for (int i = 0; i < (int)SAFETY_DEBOUNCE_SAMPLES; i++)
+    {
+        safety_run();
+    }
+}
+
 static m_segment_t make_segment(int32_t x, int32_t y, int32_t z, uint32_t feed)
 {
     m_segment_t seg = m_segment_t_default();
@@ -705,15 +714,17 @@ static void limit_switch_blocks_motion_into_limit(void)
 
     /* limit already active: negative move is rejected at start */
     setup();
-    mock_hal_set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 0);
+    set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 0);
     CHECK_EQ(sg_start(&neg), 0);
     CHECK_EQ(sg_is_busy(), 0);
     CHECK_EQ(safety_get_alarm(), 1);
+    CHECK_EQ(safety_get_fault_mask(), (uint8_t)SAFETY_FAULT_LIMIT_X);
     CHECK_EQ(mock_hal.tim_start_calls[0], 0);
 
-    mock_hal_set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 1);
+    set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 1);
     safety_reset();
     CHECK_EQ(safety_get_alarm(), 0);
+    CHECK_EQ(safety_get_fault_mask(), 0);
 
     /* mid-move hit: next tick trips, no pulse is emitted, ENA disabled */
     setup();
@@ -723,9 +734,10 @@ static void limit_switch_blocks_motion_into_limit(void)
     tick_tim1();
     tick_tim2();
     CHECK_EQ(axis_get_pos(AXIS_X), -2);
-    mock_hal_set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 0);
+    set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 0);
     tick_tim1();
     CHECK_EQ(safety_get_alarm(), 1);
+    CHECK_EQ(safety_get_fault_mask(), (uint8_t)SAFETY_FAULT_LIMIT_X);
     CHECK_EQ(sg_is_busy(), 0);
     CHECK_EQ(mock_hal.tim_running[0], 0);
     CHECK_EQ(mock_hal.gpioe_out & ENA_BIT, ENA_BIT);
@@ -733,7 +745,7 @@ static void limit_switch_blocks_motion_into_limit(void)
 
     /* moving away (positive) is allowed even with the limit active */
     setup();
-    mock_hal_set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 0);
+    set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 0);
     CHECK_EQ(start_and_settle(&pos), 1);
     tick_tim1();
     tick_tim2();
@@ -742,7 +754,7 @@ static void limit_switch_blocks_motion_into_limit(void)
 
     /* homing mode bypasses the limit guard (homing watches the switch itself) */
     setup();
-    mock_hal_set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 0);
+    set_input(X_LIMIT_GPIO_Port, X_LIMIT_Pin, 0);
     safety_set_homing_mode(1);
     CHECK_EQ(start_and_settle(&neg), 1);
     tick_tim1();

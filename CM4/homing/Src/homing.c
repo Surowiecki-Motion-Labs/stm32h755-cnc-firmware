@@ -8,13 +8,20 @@
 typedef enum
 {
     HOMING_PHASE_IDLE = 0,
-    HOMING_PHASE_SEEK,
-    HOMING_PHASE_BACKOFF
+    HOMING_PHASE_FAST_SEEK,
+    HOMING_PHASE_BACKOFF_FAST,
+    HOMING_PHASE_SLOW_SEEK,
+    HOMING_PHASE_BACKOFF_FINAL
 } homing_phase_t;
 
 static homing_t global_homing;
 static uint8_t homing_phase = HOMING_PHASE_IDLE;
 static uint8_t homing_active_axis = AXIS_COUNT; /* AXIS_COUNT = no active axis */
+
+static uint8_t homing_limit_fault_bit(axis_id_t axis)
+{
+    return (uint8_t)(SAFETY_FAULT_LIMIT_X << (int)axis);
+}
 
 static void homing_clear_state(void)
 {
@@ -29,46 +36,45 @@ static void homing_clear_state(void)
     safety_set_homing_mode(0U);
 }
 
-static uint8_t homing_start_move(axis_id_t axis, int32_t target_steps)
+static uint8_t homing_start_move(axis_id_t axis, int32_t target_steps, uint32_t feed)
 {
     m_segment_t segment = m_segment_t_default();
 
     segment.target_steps[axis] = target_steps;
-    segment.feed = HOMING_FEED_STEPS_S;
+    segment.feed = feed;
 
-    return sg_start_planned(&segment, 0U, HOMING_FEED_STEPS_S, 0U);
+    return sg_start_planned(&segment, 0U, feed, 0U);
 }
 
-static void homing_fail(void)
+static void homing_fail(uint8_t fault_bit)
 {
     sg_stop();
     homing_clear_state();
-    safety_raise_alarm();
+    safety_raise_fault(fault_bit);
 }
 
-static uint8_t homing_start_backoff(axis_id_t axis)
+static uint8_t homing_start_backoff(axis_id_t axis, homing_phase_t phase, uint32_t steps)
 {
     const int32_t offset = axis_get_config_home_offset(axis);
-    const int32_t target = offset + (int32_t)HOMING_BACKOFF_STEPS;
+    const int32_t target = offset + (int32_t)steps;
 
-    homing_phase = HOMING_PHASE_BACKOFF;
+    homing_phase = phase;
     axis_set_pos(axis, offset);
     axis_set_target(axis, offset);
 
-    return homing_start_move(axis, target);
+    return homing_start_move(axis, target, HOMING_BACKOFF_FEED_STEPS_S);
 }
 
 static void homing_begin_axis(axis_id_t axis)
 {
+    axis_set_is_homed(axis, 0U);
+
     if (safety_get_limit(axis))
     {
-        /* Already resting on the switch: no seek, go straight to back-off. */
-        homing_phase = HOMING_PHASE_BACKOFF;
-        axis_set_pos(axis, axis_get_config_home_offset(axis));
-        axis_set_target(axis, axis_get_config_home_offset(axis));
-        if (!homing_start_backoff(axis))
+        /* Already resting on the switch: skip the fast seek and back off first. */
+        if (!homing_start_backoff(axis, HOMING_PHASE_BACKOFF_FAST, HOMING_BACKOFF_STEPS))
         {
-            homing_fail();
+            homing_fail((uint8_t)SAFETY_FAULT_HOMING);
         }
         return;
     }
@@ -76,10 +82,10 @@ static void homing_begin_axis(axis_id_t axis)
     const int64_t start = (int64_t)axis_get_pos(axis);
     const int64_t target = start - (int64_t)HOMING_MAX_TRAVEL_STEPS;
 
-    homing_phase = HOMING_PHASE_SEEK;
-    if (!homing_start_move(axis, (int32_t)target))
+    homing_phase = HOMING_PHASE_FAST_SEEK;
+    if (!homing_start_move(axis, (int32_t)target, HOMING_FAST_FEED_STEPS_S))
     {
-        homing_fail();
+        homing_fail((uint8_t)SAFETY_FAULT_HOMING);
     }
 }
 
@@ -161,6 +167,18 @@ void homing_abort(void)
     homing_clear_state();
 }
 
+static void homing_start_slow_seek(axis_id_t axis)
+{
+    const int64_t start = (int64_t)axis_get_pos(axis);
+    const int64_t target = start - (int64_t)HOMING_MAX_TRAVEL_STEPS;
+
+    homing_phase = HOMING_PHASE_SLOW_SEEK;
+    if (!homing_start_move(axis, (int32_t)target, HOMING_SLOW_FEED_STEPS_S))
+    {
+        homing_fail((uint8_t)SAFETY_FAULT_HOMING);
+    }
+}
+
 void homing_run(void)
 {
     if (!global_homing.busy)
@@ -214,57 +232,88 @@ void homing_run(void)
 
     const axis_id_t axis = (axis_id_t)homing_active_axis;
 
-    if (homing_phase == HOMING_PHASE_SEEK)
+    switch (homing_phase)
     {
-        if (safety_get_limit(axis))
-        {
-            sg_stop_keep_enable();
-            axis_set_pos(axis, axis_get_config_home_offset(axis));
-            axis_set_target(axis, axis_get_config_home_offset(axis));
-            if (!homing_start_backoff(axis))
-            {
-                homing_fail();
-            }
-        }
-        else if (!sg_is_busy())
-        {
-            homing_fail();
-        }
-    }
-    else if (homing_phase == HOMING_PHASE_BACKOFF)
-    {
-        if (!sg_is_busy())
-        {
+        case HOMING_PHASE_FAST_SEEK:
             if (safety_get_limit(axis))
             {
-                homing_fail();
-                return;
-            }
-
-            const int32_t offset = axis_get_config_home_offset(axis);
-            axis_set_pos(axis, offset);
-            axis_set_target(axis, offset);
-            axis_set_is_homed(axis, 1U);
-
-            global_homing.req[axis] = 0U;
-            homing_active_axis = AXIS_COUNT;
-            homing_phase = HOMING_PHASE_IDLE;
-
-            uint8_t any_req = 0U;
-            for (int j = 0; j < AXIS_COUNT; j++)
-            {
-                if (global_homing.req[j])
+                sg_stop_keep_enable();
+                if (!homing_start_backoff(axis, HOMING_PHASE_BACKOFF_FAST, HOMING_BACKOFF_STEPS))
                 {
-                    any_req = 1U;
-                    break;
+                    homing_fail((uint8_t)SAFETY_FAULT_HOMING);
                 }
             }
-
-            if (!any_req)
+            else if (!sg_is_busy())
             {
-                global_homing.completion_pending = 1U;
+                homing_fail((uint8_t)SAFETY_FAULT_HOMING);
             }
-        }
+            break;
+
+        case HOMING_PHASE_BACKOFF_FAST:
+            if (!sg_is_busy())
+            {
+                if (safety_get_limit(axis))
+                {
+                    homing_fail(homing_limit_fault_bit(axis));
+                    return;
+                }
+                homing_start_slow_seek(axis);
+            }
+            break;
+
+        case HOMING_PHASE_SLOW_SEEK:
+            if (safety_get_limit(axis))
+            {
+                sg_stop_keep_enable();
+                if (!homing_start_backoff(axis, HOMING_PHASE_BACKOFF_FINAL, HOMING_FINAL_BACKOFF_STEPS))
+                {
+                    homing_fail((uint8_t)SAFETY_FAULT_HOMING);
+                }
+            }
+            else if (!sg_is_busy())
+            {
+                homing_fail((uint8_t)SAFETY_FAULT_HOMING);
+            }
+            break;
+
+        case HOMING_PHASE_BACKOFF_FINAL:
+            if (!sg_is_busy())
+            {
+                if (safety_get_limit(axis))
+                {
+                    homing_fail(homing_limit_fault_bit(axis));
+                    return;
+                }
+
+                const int32_t offset = axis_get_config_home_offset(axis);
+                axis_set_pos(axis, offset);
+                axis_set_target(axis, offset);
+                axis_set_is_homed(axis, 1U);
+
+                global_homing.req[axis] = 0U;
+                homing_active_axis = AXIS_COUNT;
+                homing_phase = HOMING_PHASE_IDLE;
+
+                uint8_t any_req = 0U;
+                for (int j = 0; j < AXIS_COUNT; j++)
+                {
+                    if (global_homing.req[j])
+                    {
+                        any_req = 1U;
+                        break;
+                    }
+                }
+
+                if (!any_req)
+                {
+                    global_homing.completion_pending = 1U;
+                }
+            }
+            break;
+
+        case HOMING_PHASE_IDLE:
+        default:
+            break;
     }
 }
 

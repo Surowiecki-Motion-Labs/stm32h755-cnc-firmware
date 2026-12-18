@@ -592,7 +592,7 @@ static uint8_t stepgen_start_internal(const m_segment_t *segment,
             sg.direction[i] == 0U &&
             safety_get_limit((axis_id_t)i))
         {
-            safety_raise_alarm();
+            safety_raise_fault((uint8_t)(SAFETY_FAULT_LIMIT_X << i));
             stepgen_state_clear();
             return 0U;
         }
@@ -780,7 +780,7 @@ void sg_time_tick(void)
                 sg.direction[i] == 0U &&
                 safety_get_limit((axis_id_t)i))
             {
-                safety_raise_alarm();
+                safety_raise_fault((uint8_t)(SAFETY_FAULT_LIMIT_X << i));
                 sg_stop();
                 return;
             }

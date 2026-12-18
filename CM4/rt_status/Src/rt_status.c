@@ -4,6 +4,7 @@
 #include "stepgen.h"
 #include "spindle.h"
 #include "motion_exec.h"
+#include "safety.h"
 
 static rt_status_t rt_status;
 
@@ -37,6 +38,8 @@ void rt_status_update(void)
 
     rt_status.seg_queue_count = m_exec_queue_count();
     rt_status.seg_queue_free = m_exec_queue_free();
+
+    rt_status.fault_mask = safety_get_fault_mask();
 
     rt_status.all_homed = axis_all_is_homed();
 }
